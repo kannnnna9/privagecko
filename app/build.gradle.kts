@@ -1,6 +1,78 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.isFile) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+
+fun resolveSigningValue(envKey: String, vararg propertyKeys: String): String? {
+    val envValue = System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+    if (envValue != null) {
+        return envValue
+    }
+    for (propertyKey in propertyKeys) {
+        val propValue = keystoreProperties.getProperty(propertyKey)?.trim()?.takeIf { it.isNotEmpty() }
+        if (propValue != null) {
+            return propValue
+        }
+    }
+    return null
+}
+
+val releaseKeystorePath = resolveSigningValue(
+    "PRIVAGECKO_KEYSTORE_PATH",
+    "storeFile",
+    "PRIVAGECKO_KEYSTORE_PATH"
+)
+val releaseStorePassword = resolveSigningValue(
+    "PRIVAGECKO_STORE_PASSWORD",
+    "storePassword",
+    "PRIVAGECKO_STORE_PASSWORD"
+)
+val releaseKeyAlias = resolveSigningValue(
+    "PRIVAGECKO_KEY_ALIAS",
+    "keyAlias",
+    "PRIVAGECKO_KEY_ALIAS"
+)
+val releaseKeyPassword = resolveSigningValue(
+    "PRIVAGECKO_KEY_PASSWORD",
+    "keyPassword",
+    "PRIVAGECKO_KEY_PASSWORD"
+)
+
+val releaseKeystoreFile: File? = releaseKeystorePath?.let { path ->
+    val direct = File(path)
+    if (direct.isAbsolute) direct else rootProject.file(path)
+}
+
+val anySigningInputProvided = listOf(
+    releaseKeystorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).any { it != null }
+
+val hasValidReleaseSigning = releaseKeystoreFile != null &&
+    releaseKeystoreFile.isFile &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+
+if (anySigningInputProvided && !hasValidReleaseSigning) {
+    throw GradleException(
+        "Incomplete or invalid release signing configuration. " +
+            "Provide PRIVAGECKO_KEYSTORE_PATH, PRIVAGECKO_STORE_PASSWORD, PRIVAGECKO_KEY_ALIAS, " +
+            "and PRIVAGECKO_KEY_PASSWORD (or keystore.properties) and verify the keystore file exists."
+    )
 }
 
 android {
@@ -16,6 +88,33 @@ android {
 
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        if (hasValidReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false
+            if (hasValidReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
