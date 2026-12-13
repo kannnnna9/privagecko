@@ -5,8 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +13,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -30,18 +30,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import id.privagecko.browser.R
-import id.privagecko.browser.adblock.AdBlockExtensionBridge
 import id.privagecko.browser.adblock.DomainCount
 import id.privagecko.browser.adblock.FilterMetadata
-import id.privagecko.browser.adblock.FilterStore
-import id.privagecko.browser.adblock.FilterUpdater
-import id.privagecko.browser.adblock.UpdateResult
-import id.privagecko.browser.adblock.UrlConnectionFilterHttpClient
 import id.privagecko.browser.databinding.ActivityMainBinding
-import id.privagecko.browser.navigation.DownloadHandoff
 import id.privagecko.browser.navigation.DownloadRequest
-import id.privagecko.browser.navigation.LoadAction
-import id.privagecko.browser.navigation.NavigationPolicy
 import id.privagecko.browser.session.BackOutcome
 import id.privagecko.browser.session.BrowserController
 import id.privagecko.browser.session.BrowserUiState
@@ -53,23 +45,22 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.mozilla.geckoview.AllowOrDeny
-import org.mozilla.geckoview.GeckoResult
-import org.mozilla.geckoview.GeckoSession
-import org.mozilla.geckoview.GeckoSessionSettings
-import org.mozilla.geckoview.WebResponse
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var filterStore: FilterStore
-    private lateinit var bridge: AdBlockExtensionBridge
-    private lateinit var controller: BrowserController
     private lateinit var blockedDomainsAdapter: BlockedDomainsAdapter
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val viewModel: BrowserViewModel by viewModels {
+        val app = application as PrivaGeckoApp
+        val initialMetadata = app.getFilterStore().readMetadata(readBundledFilterMetadata())
+        BrowserViewModel.factory(app, initialMetadata)
+    }
+
+    private val controller: BrowserController
+        get() = viewModel.controller
+
     private val indonesianLocale = Locale.forLanguageTag("id-ID")
     private val numberFormatter by lazy { NumberFormat.getIntegerInstance(indonesianLocale) }
     private val dateFormatter by lazy {
@@ -77,195 +68,12 @@ class MainActivity : AppCompatActivity() {
             .withZone(ZoneId.systemDefault())
     }
 
-    private var currentSession: GeckoSession? = null
-    private var sessionCanGoBack = false
-    private var sessionCanGoForward = false
     private var isEditingAddress = false
     private var isBindingPanelSwitch = false
     private var cleanupDispatchedOnFinish = false
     private var lastSubmittedDomains: List<DomainCount>? = null
     private var activeToast: Toast? = null
-
-    private val progressDelegate = object : GeckoSession.ProgressDelegate {
-        override fun onPageStart(session: GeckoSession, url: String) {
-            if (session !== currentSession) return
-            if (url.isNotBlank() && !isAboutBlank(url)) {
-                bridge.resetStats()
-            }
-            controller.onPageStart(url)
-        }
-
-        override fun onProgressChange(session: GeckoSession, progress: Int) {
-            if (session !== currentSession) return
-            controller.onProgress(progress)
-        }
-
-        override fun onPageStop(session: GeckoSession, success: Boolean) {
-            if (session !== currentSession) return
-            controller.onPageStop(success)
-        }
-
-        override fun onSecurityChange(
-            session: GeckoSession,
-            securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
-        ) {
-            if (session !== currentSession) return
-            controller.onSecurityChange(securityInfo.isSecure)
-        }
-    }
-
-    private val navigationDelegate = object : GeckoSession.NavigationDelegate {
-        override fun onLocationChange(
-            session: GeckoSession,
-            url: String?,
-            perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
-            hasUserGesture: Boolean
-        ) {
-            if (session !== currentSession) return
-            if (!url.isNullOrBlank()) {
-                controller.onLocationChange(url)
-            }
-        }
-
-        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-            if (session !== currentSession) return
-            sessionCanGoBack = canGoBack
-            controller.onHistoryChange(sessionCanGoBack, sessionCanGoForward)
-        }
-
-        override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-            if (session !== currentSession) return
-            sessionCanGoForward = canGoForward
-            controller.onHistoryChange(sessionCanGoBack, sessionCanGoForward)
-        }
-
-        override fun onLoadRequest(
-            session: GeckoSession,
-            request: GeckoSession.NavigationDelegate.LoadRequest
-        ): GeckoResult<AllowOrDeny> {
-            if (session !== currentSession) {
-                return GeckoResult.fromValue(AllowOrDeny.DENY)
-            }
-            return when (val action = NavigationPolicy.evaluate(request.uri)) {
-                is LoadAction.AllowInSession -> GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                is LoadAction.LoadFallbackInSession -> {
-                    mainHandler.post {
-                        if (currentSession === session && session.isOpen) {
-                            session.loadUri(action.url)
-                        }
-                    }
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                }
-                is LoadAction.ConfirmExternalApp -> {
-                    mainHandler.post {
-                        if (currentSession === session) {
-                            showExternalLinkConfirmation(action.uri)
-                        }
-                    }
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                }
-                is LoadAction.Block -> GeckoResult.fromValue(AllowOrDeny.DENY)
-            }
-        }
-
-        override fun onNewSession(
-            session: GeckoSession,
-            uri: String
-        ): GeckoResult<GeckoSession>? {
-            if (session !== currentSession) {
-                return GeckoResult.fromValue(null)
-            }
-            when (val action = NavigationPolicy.evaluate(uri)) {
-                is LoadAction.AllowInSession -> {
-                    if (uri.isNotBlank() && !isAboutBlank(uri)) {
-                        mainHandler.post {
-                            if (currentSession === session && session.isOpen) {
-                                session.loadUri(uri)
-                            }
-                        }
-                    }
-                }
-                is LoadAction.LoadFallbackInSession -> {
-                    mainHandler.post {
-                        if (currentSession === session && session.isOpen) {
-                            session.loadUri(action.url)
-                        }
-                    }
-                }
-                is LoadAction.ConfirmExternalApp -> {
-                    mainHandler.post {
-                        if (currentSession === session) {
-                            showExternalLinkConfirmation(action.uri)
-                        }
-                    }
-                }
-                is LoadAction.Block -> Unit
-            }
-            return GeckoResult.fromValue(null)
-        }
-    }
-
-    private val permissionDelegate = object : GeckoSession.PermissionDelegate {
-        override fun onAndroidPermissionsRequest(
-            session: GeckoSession,
-            permissions: Array<out String>?,
-            callback: GeckoSession.PermissionDelegate.Callback
-        ) {
-            callback.reject()
-        }
-
-        override fun onContentPermissionRequest(
-            session: GeckoSession,
-            perm: GeckoSession.PermissionDelegate.ContentPermission
-        ): GeckoResult<Int> {
-            return GeckoResult.fromValue(
-                GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-            )
-        }
-
-        override fun onMediaPermissionRequest(
-            session: GeckoSession,
-            uri: String,
-            video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
-            audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
-            callback: GeckoSession.PermissionDelegate.MediaCallback
-        ) {
-            callback.reject()
-        }
-    }
-
-    private val contentDelegate = object : GeckoSession.ContentDelegate {
-        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-            val bodyStream = response.body
-            if (bodyStream != null) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    runCatching { bodyStream.close() }
-                }
-            }
-            if (session !== currentSession) return
-
-            val contentDisposition = response.headers.getHeaderIgnoreCase("content-disposition")
-            val contentType = response.headers.getHeaderIgnoreCase("content-type")
-            val downloadRequest = DownloadHandoff.fromResponse(
-                uri = response.uri,
-                contentDisposition = contentDisposition,
-                contentType = contentType
-            )
-            mainHandler.post {
-                if (currentSession === session) {
-                    showDownloadHandoffDialog(downloadRequest)
-                }
-            }
-        }
-
-        override fun onCrash(session: GeckoSession) {
-            handleSessionInterruption(session)
-        }
-
-        override fun onKill(session: GeckoSession) {
-            handleSessionInterruption(session)
-        }
-    }
+    private var activeDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -285,35 +93,26 @@ class MainActivity : AppCompatActivity() {
         binding.geckoView.autofillEnabled = false
         startService(Intent(this, SessionCleanupService::class.java))
 
-        val app = application as PrivaGeckoApp
-        filterStore = app.getFilterStore()
-        bridge = PrivaGeckoApp.adBlockBridge(this)
-
-        val initialMetadata = filterStore.readMetadata(readBundledFilterMetadata())
-        controller = BrowserController(initialMetadata)
-        if (controller.state.value.isAdBlockEnabled != bridge.isEnabled()) {
-            controller.toggleAdBlock()
-        }
-        bridge.setStatsListener { stats ->
-            controller.onStatsUpdate(stats)
-        }
-        bridge.installAndConnect(controller.state.value.isAdBlockEnabled)
+        val session = viewModel.getOrCreatePrivateSession()
+        binding.geckoView.setSession(session)
 
         setupRecyclerView()
         setupListeners()
         setupBackNavigation()
-        createAndAttachPrivateSession()
-        observeUiState()
+        observeViewModel()
     }
 
     override fun onDestroy() {
-        bridge.setStatsListener(null)
-        mainHandler.removeCallbacksAndMessages(null)
-        releaseAndCloseCurrentSession()
-        if (isFinishing && !cleanupDispatchedOnFinish) {
-            cleanupDispatchedOnFinish = true
-            stopService(Intent(this, SessionCleanupService::class.java))
-            GeckoRuntimeProvider.clearAllEphemeralData(applicationContext)
+        activeDialog?.dismiss()
+        activeDialog = null
+        binding.geckoView.releaseSession()
+        if (isFinishing && !isChangingConfigurations) {
+            viewModel.closeCurrentSession()
+            if (!cleanupDispatchedOnFinish) {
+                cleanupDispatchedOnFinish = true
+                stopService(Intent(this, SessionCleanupService::class.java))
+                GeckoRuntimeProvider.clearAllEphemeralData(applicationContext)
+            }
         }
         super.onDestroy()
     }
@@ -392,14 +191,14 @@ class MainActivity : AppCompatActivity() {
 
         bindSubmitAction(binding.etAddressInput) { raw ->
             exitAddressEditMode()
-            submitNavigation(raw)
+            viewModel.submitNavigation(raw)
         }
 
         bindSubmitAction(binding.viewHome.etHomeSearch) { raw ->
             binding.viewHome.etHomeSearch.setText("")
             hideKeyboard(binding.viewHome.etHomeSearch)
             binding.viewHome.etHomeSearch.clearFocus()
-            submitNavigation(raw)
+            viewModel.submitNavigation(raw)
         }
 
         binding.viewHome.btnHomeSearchGo.setOnClickListener {
@@ -407,7 +206,7 @@ class MainActivity : AppCompatActivity() {
             binding.viewHome.etHomeSearch.setText("")
             hideKeyboard(binding.viewHome.etHomeSearch)
             binding.viewHome.etHomeSearch.clearFocus()
-            submitNavigation(raw)
+            viewModel.submitNavigation(raw)
         }
 
         binding.btnReloadStop.setOnClickListener {
@@ -417,9 +216,9 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             if (current.isLoading) {
-                currentSession?.stop()
+                viewModel.currentSession?.stop()
             } else {
-                currentSession?.reload()
+                viewModel.currentSession?.reload()
             }
         }
 
@@ -435,13 +234,13 @@ class MainActivity : AppCompatActivity() {
                 !current.isAdBlockPanelOpen &&
                 current.canGoForward
             ) {
-                currentSession?.goForward()
+                viewModel.currentSession?.goForward()
             }
         }
 
         binding.cardToggleAdBlock.setOnClickListener {
             exitAddressEditMode()
-            toggleAdBlockAndReload()
+            viewModel.toggleAdBlockAndReload()
         }
 
         binding.cardResetSession.setOnClickListener {
@@ -455,12 +254,12 @@ class MainActivity : AppCompatActivity() {
         binding.viewAdblockPanel.switchAdBlock.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingPanelSwitch) return@setOnCheckedChangeListener
             if (isChecked != controller.state.value.isAdBlockEnabled) {
-                toggleAdBlockAndReload()
+                viewModel.toggleAdBlockAndReload()
             }
         }
 
         binding.viewAdblockPanel.btnUpdateFilters.setOnClickListener {
-            launchOnlineFilterUpdate()
+            viewModel.launchOnlineFilterUpdate()
         }
     }
 
@@ -506,14 +305,17 @@ class MainActivity : AppCompatActivity() {
         val outcome = controller.onBackPressedOnWeb(controller.state.value.canGoBack)
         when (outcome) {
             BackOutcome.CLOSE_PANEL -> Unit
-            BackOutcome.WEB_GO_BACK -> currentSession?.goBack()
+            BackOutcome.WEB_GO_BACK -> viewModel.currentSession?.goBack()
             BackOutcome.RETURN_HOME -> {
                 clearTransientInputs()
-                bridge.resetStats()
-                replaceWithFreshPrivateSession()
+                binding.geckoView.releaseSession()
+                val freshSession = viewModel.returnToHome()
+                binding.geckoView.setSession(freshSession)
             }
             BackOutcome.EXIT_APP -> {
                 cleanupDispatchedOnFinish = true
+                binding.geckoView.releaseSession()
+                viewModel.closeCurrentSession()
                 stopService(Intent(this, SessionCleanupService::class.java))
                 GeckoRuntimeProvider.clearAllEphemeralData(applicationContext)
                 finish()
@@ -521,54 +323,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun submitNavigation(rawInput: String) {
-        val resolvedUrl = controller.onSubmitInput(rawInput) ?: return
-        val session = currentSession ?: createAndAttachPrivateSession()
-        bridge.resetStats()
-        session.loadUri(resolvedUrl)
-    }
-
-    private fun toggleAdBlockAndReload() {
-        val enabled = controller.toggleAdBlock()
-        bridge.setEnabled(enabled)
-        if (controller.state.value.screenMode == ScreenMode.BROWSING) {
-            currentSession?.reload()
-        }
-    }
-
     private fun performSessionReset() {
         clearTransientInputs()
-        replaceWithFreshPrivateSession()
-        GeckoRuntimeProvider.clearAllEphemeralData(applicationContext)
-        bridge.resetStats()
-        controller.onResetSession()
+        binding.geckoView.releaseSession()
+        val freshSession = viewModel.resetSession()
+        binding.geckoView.setSession(freshSession)
     }
 
-    private fun launchOnlineFilterUpdate() {
-        if (controller.state.value.isUpdatingFilters) return
-        controller.onStartFilterUpdate()
+    private fun observeViewModel() {
         lifecycleScope.launch {
-            val updater = FilterUpdater(
-                store = filterStore,
-                httpClient = UrlConnectionFilterHttpClient()
-            )
-            val result = updater.updateFromOfficialSources()
-            controller.onFinishFilterUpdate(result)
-            if (result is UpdateResult.Success) {
-                bridge.syncStoredFilters()
-                if (controller.state.value.screenMode == ScreenMode.BROWSING) {
-                    currentSession?.reload()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    controller.state.collect { state ->
+                        renderState(state)
+                    }
+                }
+                launch {
+                    viewModel.uiEvents.collect { event ->
+                        handleUiEvent(event)
+                    }
                 }
             }
         }
     }
 
-    private fun observeUiState() {
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                controller.state.collect { state ->
-                    renderState(state)
+    private fun handleUiEvent(event: BrowserUiEvent) {
+        when (event) {
+            is BrowserUiEvent.ShowExternalLinkDialog -> {
+                showExternalLinkConfirmation(event.uri)
+            }
+            is BrowserUiEvent.ShowDownloadHandoffDialog -> {
+                showDownloadHandoffDialog(event.request)
+            }
+            is BrowserUiEvent.AttachRecoveredSession -> {
+                if (binding.geckoView.session !== event.session) {
+                    binding.geckoView.releaseSession()
+                    binding.geckoView.setSession(event.session)
                 }
+                showToast(getString(R.string.toast_session_crash_recovered))
             }
         }
     }
@@ -737,59 +529,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun createAndAttachPrivateSession(): GeckoSession {
-        sessionCanGoBack = false
-        sessionCanGoForward = false
-        val settings = GeckoSessionSettings.Builder()
-            .usePrivateMode(true)
-            .useTrackingProtection(true)
-            .build()
-        val session = GeckoSession(settings).apply {
-            progressDelegate = this@MainActivity.progressDelegate
-            navigationDelegate = this@MainActivity.navigationDelegate
-            permissionDelegate = this@MainActivity.permissionDelegate
-            contentDelegate = this@MainActivity.contentDelegate
-        }
-        val runtime = GeckoRuntimeProvider.getOrCreate(applicationContext)
-        session.open(runtime)
-        binding.geckoView.setSession(session)
-        currentSession = session
-        return session
-    }
-
-    private fun releaseAndCloseCurrentSession() {
-        binding.geckoView.releaseSession()
-        val existing = currentSession
-        currentSession = null
-        sessionCanGoBack = false
-        sessionCanGoForward = false
-        if (existing != null) {
-            existing.progressDelegate = null
-            existing.navigationDelegate = null
-            existing.permissionDelegate = null
-            existing.contentDelegate = null
-            if (existing.isOpen) {
-                existing.close()
-            }
-        }
-    }
-
-    private fun replaceWithFreshPrivateSession() {
-        releaseAndCloseCurrentSession()
-        createAndAttachPrivateSession()
-    }
-
-    private fun handleSessionInterruption(crashedSession: GeckoSession) {
-        mainHandler.post {
-            if (isFinishing || isDestroyed || currentSession !== crashedSession) return@post
-            replaceWithFreshPrivateSession()
-            bridge.resetStats()
-            controller.onResetSession()
-            controller.consumeToast()
-            showToast(getString(R.string.toast_session_crash_recovered))
-        }
-    }
-
     private fun enterAddressEditMode() {
         if (controller.state.value.isAdBlockPanelOpen) {
             controller.closeAdBlockPanelIfOpen()
@@ -841,7 +580,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showExternalLinkConfirmation(uri: String) {
         if (isFinishing || isDestroyed) return
-        MaterialAlertDialogBuilder(this)
+        activeDialog?.dismiss()
+        activeDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_external_link_title)
             .setMessage(getString(R.string.dialog_external_link_message, uri))
             .setNegativeButton(R.string.dialog_cancel_action, null)
@@ -854,6 +594,7 @@ class MainActivity : AppCompatActivity() {
                     showToast(getString(R.string.toast_no_external_app))
                 }
             }
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
@@ -868,7 +609,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val mimeDisplay = request.mimeType ?: getString(R.string.dialog_download_unknown_mime)
-        MaterialAlertDialogBuilder(this)
+        activeDialog?.dismiss()
+        activeDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_download_title)
             .setMessage(
                 getString(
@@ -896,6 +638,7 @@ class MainActivity : AppCompatActivity() {
                     showToast(getString(R.string.toast_no_downloader_app))
                 }
             }
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
@@ -928,16 +671,6 @@ class MainActivity : AppCompatActivity() {
     private fun showToast(message: String) {
         activeToast?.cancel()
         activeToast = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
-    }
-
-    private fun isAboutBlank(url: String): Boolean {
-        return url.equals("about:blank", ignoreCase = true) ||
-            url.regionMatches(0, "about:blank#", 0, "about:blank#".length, ignoreCase = true)
-    }
-
-    private fun Map<String, String>.getHeaderIgnoreCase(target: String): String? {
-        this[target]?.let { return it }
-        return entries.firstOrNull { it.key.equals(target, ignoreCase = true) }?.value
     }
 
     companion object {

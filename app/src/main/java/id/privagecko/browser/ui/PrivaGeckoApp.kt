@@ -6,10 +6,15 @@ import id.privagecko.browser.adblock.AdBlockExtensionBridge
 import id.privagecko.browser.adblock.FilterStore
 import id.privagecko.browser.session.GeckoRuntimeProvider
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class PrivaGeckoApp : Application() {
 
     private val componentLock = Any()
+
+    val ioScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var filterStore: FilterStore? = null
@@ -50,6 +55,12 @@ class PrivaGeckoApp : Application() {
             val app = context.applicationContext as? PrivaGeckoApp
                 ?: throw IllegalStateException("Application context must be PrivaGeckoApp")
             return app.getAdBlockBridge()
+        }
+
+        fun ioScope(context: Context): CoroutineScope {
+            val app = context.applicationContext as? PrivaGeckoApp
+                ?: throw IllegalStateException("Application context must be PrivaGeckoApp")
+            return app.ioScope
         }
     }
 }
