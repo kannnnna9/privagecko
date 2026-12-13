@@ -17,6 +17,23 @@ _ALLOW_RULE_RE = re.compile(r"^@@\|\|([a-zA-Z0-9.-]+)\^(\$[^/]+)?$")
 _BLOCK_RULE_RE = re.compile(r"^\|\|([a-zA-Z0-9.-]+)\^(\$[^/]+)?$")
 _LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 
+# Only unconditional network modifiers safe for domain-level subresource matching are accepted.
+# Negating/scoped/cosmetic/DNS-rewrite modifiers (badfilter, domain=, denyallow=, dnsrewrite=,
+# dnstype=, ctag=, app=, csp=, redirect=, redirect-rule=, rewrite=, removeparam=, header=,
+# replace=, elemhide, generichide, specifichide, document, popup, popunder, all, ~third-party,
+# resource-type scopes) are ignored rather than turned into global domain block/allow rules.
+_ALLOWED_GLOBAL_MODIFIERS = frozenset({"third-party", "3p", "important", "match-case"})
+
+
+def _has_supported_modifiers(raw_modifiers: str | None) -> bool:
+    if raw_modifiers is None:
+        return True
+    spec = raw_modifiers[1:].strip() if raw_modifiers.startswith("$") else raw_modifiers.strip()
+    if not spec:
+        return False
+    tokens = [part.strip().lower() for part in spec.split(",")]
+    return all(token in _ALLOWED_GLOBAL_MODIFIERS for token in tokens)
+
 
 def normalize_host(raw_host: str) -> str | None:
     host = raw_host.strip().lower()
@@ -44,6 +61,8 @@ def parse_filter_lines(lines: Iterable[str]) -> tuple[set[str], set[str]]:
 
         allow_match = _ALLOW_RULE_RE.match(line)
         if allow_match:
+            if not _has_supported_modifiers(allow_match.group(2)):
+                continue
             host = normalize_host(allow_match.group(1))
             if host:
                 allowed.add(host)
@@ -51,6 +70,8 @@ def parse_filter_lines(lines: Iterable[str]) -> tuple[set[str], set[str]]:
 
         block_match = _BLOCK_RULE_RE.match(line)
         if block_match:
+            if not _has_supported_modifiers(block_match.group(2)):
+                continue
             host = normalize_host(block_match.group(1))
             if host:
                 blocked.add(host)
