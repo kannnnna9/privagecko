@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "PrivaGecko AdBlock",
+  "version": "1.0",
+  "description": "Built-in ephemeral AdBlock engine for PrivaGecko",
+  "incognito": "spanning",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adblock@privagecko.browser"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>",
+    "geckoViewAddons",
+    "nativeMessaging"
+  ],
+  "background": {
+    "page": "background.html"
+  }
+}
