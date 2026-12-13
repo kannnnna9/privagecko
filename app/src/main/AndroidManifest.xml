@@ -5,7 +5,16 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:name=".ui.PrivaGeckoApp"
         android:allowBackup="false"
-        android:label="PrivaGecko" />
+        android:label="PrivaGecko"
+        android:supportsRtl="true">
+
+        <service
+            android:name=".session.SessionCleanupService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
+    </application>
 
 </manifest>
