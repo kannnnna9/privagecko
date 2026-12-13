@@ -19,12 +19,13 @@ import org.mozilla.geckoview.WebExtension
 class AdBlockExtensionBridge(
     private val runtime: GeckoRuntime,
     private val filterStore: FilterStore,
-    private val onStats: (StatsUpdate) -> Unit
+    onStats: ((StatsUpdate) -> Unit)? = null
 ) {
     private val stateLock = Any()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private var statsListener: ((StatsUpdate) -> Unit)? = onStats
     private var installStarted = false
     private var currentEnabled = true
     private var pendingResetStats = false
@@ -40,10 +41,10 @@ class AdBlockExtensionBridge(
             val json = toJsonObject(message) ?: return
             val stats = AdBlockProtocol.parseStatsMessage(json) ?: return
             runOnMainThread {
-                val stillCurrent = synchronized(stateLock) { activePort === port }
-                if (stillCurrent) {
-                    onStats(stats)
+                val listener = synchronized(stateLock) {
+                    if (activePort === port) statsListener else null
                 }
+                listener?.invoke(stats)
             }
         }
 
@@ -93,32 +94,23 @@ class AdBlockExtensionBridge(
         }
     }
 
-    fun installAndConnect(initialEnabled: Boolean) {
-        val existingPort: WebExtension.Port?
-        val alreadyInstallingOrInstalled: Boolean
+    fun setStatsListener(listener: ((StatsUpdate) -> Unit)?) {
         synchronized(stateLock) {
-            currentEnabled = initialEnabled
-            existingPort = activePort
-            alreadyInstallingOrInstalled = installStarted
-            if (!installStarted) {
+            statsListener = listener
+        }
+    }
+
+    fun installAndConnect(initialEnabled: Boolean) {
+        val shouldInstall = synchronized(stateLock) {
+            if (installStarted) {
+                false
+            } else {
                 installStarted = true
+                currentEnabled = initialEnabled
+                true
             }
         }
-
-        if (alreadyInstallingOrInstalled) {
-            if (existingPort != null) {
-                runOnMainThread {
-                    val port: WebExtension.Port?
-                    val latestEnabled: Boolean
-                    synchronized(stateLock) {
-                        port = activePort
-                        latestEnabled = currentEnabled
-                    }
-                    if (port != null) {
-                        safePostMessage(port, AdBlockProtocol.buildToggleMessage(latestEnabled))
-                    }
-                }
-            }
+        if (!shouldInstall) {
             return
         }
 
@@ -150,6 +142,12 @@ class AdBlockExtensionBridge(
                         }
                     }
                 )
+        }
+    }
+
+    fun isEnabled(): Boolean {
+        return synchronized(stateLock) {
+            currentEnabled
         }
     }
 
