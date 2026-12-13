@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrivaGecko</string>
+
+    <!-- Top Bar -->
+    <string name="address_hint">Cari via DuckDuckGo / URL...</string>
+    <string name="adblock_off_short">Off</string>
+    <string name="cd_shield_panel_toggle">Buka atau tutup Panel AdBlock</string>
+    <string name="cd_security_secure">Koneksi terenkripsi HTTPS</string>
+    <string name="cd_security_insecure">Koneksi tidak terenkripsi</string>
+    <string name="cd_search_icon">Pencarian DuckDuckGo atau alamat web</string>
+    <string name="cd_reload">Muat ulang halaman</string>
+    <string name="cd_stop">Hentikan pemuatan</string>
+    <string name="cd_clear_input">Hapus teks</string>
+
+    <!-- Home View -->
+    <string name="home_title">Sesi Privat Aktif</string>
+    <string name="home_subtitle">1 tab • Tidak menyimpan riwayat</string>
+    <string name="home_search_hint">Cari via DuckDuckGo / URL...</string>
+    <string name="home_search_go_cd">Cari atau buka URL</string>
+    <string name="chip_ephemeral_history">Histori hilang saat keluar</string>
+    <string name="chip_adblock_on">AdBlock aktif</string>
+    <string name="chip_adblock_off">AdBlock nonaktif</string>
+    <string name="chip_etp_active">Gecko ETP Aktif</string>
+
+    <!-- AdBlock Panel -->
+    <string name="panel_title">Panel AdBlock</string>
+    <string name="panel_close_cd">Tutup Panel AdBlock</string>
+    <string name="panel_switch_label">AdBlock Offline + Online</string>
+    <string name="panel_switch_subtitle">Memblokir iklan &amp; pelacak di domain terdaftar</string>
+    <string name="panel_blocked_count_label">Permintaan diblokir pada halaman ini</string>
+    <string name="panel_top_domains_title">Domain terblokir teratas (RAM)</string>
+    <string name="panel_top_domains_empty">Belum ada domain diblokir pada halaman ini</string>
+    <string name="panel_filter_status_format">%1$s domain • Sumber: %2$s</string>
+    <string name="panel_filter_details_format">Pengecualian: %1$s domain • Pembaruan: %2$s</string>
+    <string name="panel_update_button">Perbarui Filter</string>
+    <string name="panel_updating">Memperbarui filter...</string>
+    <string name="badge_recent_apps">Recent Apps: Tersembunyi</string>
+    <string name="badge_mode_private">Mode: Private Gecko</string>
+    <string name="item_blocked_domain_count">%1$d×</string>
+    <string name="filter_source_bundled_fallback">Bawaan (AdGuard DNS + ABPindo)</string>
+    <string name="filter_date_unknown">-</string>
+
+    <!-- Bottom Bar -->
+    <string name="nav_back_cd">Kembali</string>
+    <string name="nav_forward_cd">Maju</string>
+    <string name="btn_adblock_on_label">On</string>
+    <string name="btn_adblock_off_label">Off</string>
+    <string name="cd_toggle_adblock_on">AdBlock aktif, ketuk untuk menonaktifkan</string>
+    <string name="cd_toggle_adblock_off">AdBlock nonaktif, ketuk untuk mengaktifkan</string>
+    <string name="btn_reset_label">Reset</string>
+    <string name="btn_reset_cd">Reset sesi, hapus cookie dan histori</string>
+
+    <!-- Dialogs & Feedback -->
+    <string name="dialog_external_link_title">Buka tautan di aplikasi lain?</string>
+    <string name="dialog_external_link_message">Tautan ini akan dibuka di aplikasi luar di luar sesi privat PrivaGecko:\n\n%1$s</string>
+    <string name="dialog_open_action">Buka</string>
+    <string name="dialog_cancel_action">Batal</string>
+    <string name="toast_no_external_app">Tidak ada aplikasi yang dapat membuka tautan ini</string>
+
+    <string name="dialog_download_title">Unduhan Dialihkan</string>
+    <string name="dialog_download_message">PrivaGecko tidak mengunduh atau menyimpan file di dalam aplikasi.\n\nFile: %1$s\nTipe: %2$s\nURL: %3$s\n\nMembuka tautan ini akan meneruskannya ke pengunduh eksternal di luar sesi privat PrivaGecko.</string>
+    <string name="dialog_download_unknown_mime">Tidak diketahui</string>
+    <string name="dialog_download_action">Buka di Pengunduh Eksternal</string>
+    <string name="chooser_download_title">Pilih aplikasi pengunduh eksternal</string>
+    <string name="toast_no_downloader_app">Tidak ada aplikasi pengunduh eksternal terpasang (seperti 1DM+)</string>
+
+    <string name="toast_session_crash_recovered">Halaman direset demi stabilitas sesi privat</string>
+</resources>
