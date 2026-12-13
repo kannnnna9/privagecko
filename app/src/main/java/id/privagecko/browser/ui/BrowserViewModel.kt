@@ -266,6 +266,10 @@ class BrowserViewModel(
         }
     }
 
+    fun isCurrentActiveSession(session: GeckoSession): Boolean {
+        return session === currentSession && session.isOpen
+    }
+
     fun submitNavigation(rawInput: String) {
         val resolvedUrl = controller.onSubmitInput(rawInput) ?: return
         val session = getOrCreatePrivateSession()

@@ -91,7 +91,6 @@ class MainActivity : AppCompatActivity() {
 
         binding.geckoView.isSaveEnabled = false
         binding.geckoView.autofillEnabled = false
-        startService(Intent(this, SessionCleanupService::class.java))
 
         val session = viewModel.getOrCreatePrivateSession()
         binding.geckoView.setSession(session)
@@ -100,6 +99,13 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         setupBackNavigation()
         observeViewModel()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            startService(Intent(this, SessionCleanupService::class.java))
+        }
     }
 
     override fun onDestroy() {
@@ -170,7 +176,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         binding.btnShieldPill.setOnClickListener {
-            exitAddressEditMode()
+            clearFocusedInputAndHideKeyboard()
             controller.toggleAdBlockPanel()
         }
 
@@ -239,7 +245,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.cardToggleAdBlock.setOnClickListener {
-            exitAddressEditMode()
+            clearFocusedInputAndHideKeyboard()
             viewModel.toggleAdBlockAndReload()
         }
 
@@ -356,11 +362,13 @@ class MainActivity : AppCompatActivity() {
                 showDownloadHandoffDialog(event.request)
             }
             is BrowserUiEvent.AttachRecoveredSession -> {
-                if (binding.geckoView.session !== event.session) {
-                    binding.geckoView.releaseSession()
-                    binding.geckoView.setSession(event.session)
+                if (viewModel.isCurrentActiveSession(event.session)) {
+                    if (binding.geckoView.session !== event.session) {
+                        binding.geckoView.releaseSession()
+                        binding.geckoView.setSession(event.session)
+                    }
+                    showToast(getString(R.string.toast_session_crash_recovered))
                 }
-                showToast(getString(R.string.toast_session_crash_recovered))
             }
         }
     }
@@ -558,6 +566,18 @@ class MainActivity : AppCompatActivity() {
         binding.addressDisplayGroup.visibility = View.VISIBLE
     }
 
+    private fun clearFocusedInputAndHideKeyboard() {
+        exitAddressEditMode()
+        if (binding.etAddressInput.hasFocus()) {
+            hideKeyboard(binding.etAddressInput)
+            binding.etAddressInput.clearFocus()
+        }
+        if (binding.viewHome.etHomeSearch.hasFocus()) {
+            hideKeyboard(binding.viewHome.etHomeSearch)
+            binding.viewHome.etHomeSearch.clearFocus()
+        }
+    }
+
     private fun clearTransientInputs() {
         exitAddressEditMode()
         binding.etAddressInput.setText("")
@@ -587,7 +607,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.dialog_cancel_action, null)
             .setPositiveButton(R.string.dialog_open_action) { _, _ ->
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()))
+                    startActivity(Intent(Intent.ACTION_VIEW, uri.toUri().normalizeScheme()))
                 } catch (_: ActivityNotFoundException) {
                     showToast(getString(R.string.toast_no_external_app))
                 } catch (_: SecurityException) {
