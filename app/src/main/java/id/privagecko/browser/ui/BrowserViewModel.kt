@@ -308,9 +308,10 @@ class BrowserViewModel(
                 val result = updater.updateFromOfficialSources()
                 controller.onFinishFilterUpdate(result)
                 if (result is UpdateResult.Success) {
-                    bridge.syncStoredFilters()
-                    if (controller.state.value.screenMode == ScreenMode.BROWSING) {
-                        currentSession?.reload()
+                    bridge.syncStoredFilters {
+                        currentSession
+                            ?.takeIf { it.isOpen && controller.state.value.screenMode == ScreenMode.BROWSING }
+                            ?.reload()
                     }
                 }
             } finally {

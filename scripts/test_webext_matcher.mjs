@@ -342,3 +342,170 @@ test("background engine loads bundled filters, excludes main_frame, and handles 
 
   engine.dispose();
 });
+
+function createMockBrowserHarness() {
+  const portListeners = [];
+  const disconnectListeners = [];
+  const postedMessages = [];
+  let requestListener = null;
+
+  const browser = {
+    runtime: {
+      getURL: (relPath) => `mock://${relPath}`,
+      connectNative: (appId) => {
+        assert.equal(appId, "privagecko_adblock");
+        return {
+          onMessage: { addListener: (fn) => portListeners.push(fn) },
+          onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
+          postMessage: (msg) => postedMessages.push(msg),
+        };
+      },
+    },
+    webRequest: {
+      onBeforeRequest: {
+        addListener: (fn) => {
+          requestListener = fn;
+        },
+      },
+    },
+  };
+
+  return {
+    browser,
+    portListeners,
+    disconnectListeners,
+    postedMessages,
+    getRequestListener: () => requestListener,
+  };
+}
+
+test("background engine falls back to plain-text filters.txt when filters.txt.gz returns 404", async () => {
+  const harness = createMockBrowserHarness();
+  const requestedUrls = [];
+
+  const mockFetch = async (url) => {
+    requestedUrls.push(url);
+    if (url === "mock://filters.txt.gz") {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (url === "mock://filters.txt") {
+      return new Response("ads.tracker.example\ntracker.bad.id\n\n", { status: 200 });
+    }
+    if (url === "mock://allowlist.txt") {
+      return new Response("safe.ads.tracker.example\n", { status: 200 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const engine = startExtension(harness.browser, { fetchImpl: mockFetch, statsThrottleMs: 15 });
+  await engine.readyPromise;
+
+  const requestListener = harness.getRequestListener();
+  assert.ok(requestListener !== null);
+  assert.deepEqual(requestedUrls.slice(0, 2), ["mock://filters.txt.gz", "mock://allowlist.txt"]);
+  assert.equal(requestedUrls.includes("mock://filters.txt"), true);
+
+  assert.deepEqual(
+    requestListener({ url: "https://ads.tracker.example/pixel.js", type: "script" }),
+    { cancel: true }
+  );
+  assert.deepEqual(
+    requestListener({ url: "https://sub.tracker.bad.id/banner.png", type: "image" }),
+    { cancel: true }
+  );
+  assert.deepEqual(
+    requestListener({ url: "https://safe.ads.tracker.example/ok.js", type: "script" }),
+    {}
+  );
+  assert.deepEqual(
+    requestListener({ url: "https://ads.tracker.example/", type: "main_frame" }),
+    {}
+  );
+  assert.deepEqual(
+    requestListener({ url: "https://clean.example/app.js", type: "script" }),
+    {}
+  );
+
+  engine.dispose();
+});
+
+test("background engine falls back to plain-text filters.txt when filters.txt.gz fetch throws", async () => {
+  const harness = createMockBrowserHarness();
+
+  const mockFetch = async (url) => {
+    if (url === "mock://filters.txt.gz") {
+      throw new TypeError("NetworkError when attempting to fetch resource.");
+    }
+    if (url === "mock://filters.txt") {
+      return new Response("telemetry.bad.example\n", { status: 200 });
+    }
+    if (url === "mock://allowlist.txt") {
+      return new Response("", { status: 200 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const engine = startExtension(harness.browser, { fetchImpl: mockFetch, statsThrottleMs: 15 });
+  await engine.readyPromise;
+
+  const requestListener = harness.getRequestListener();
+  assert.deepEqual(
+    requestListener({ url: "https://telemetry.bad.example/ping", type: "beacon" }),
+    { cancel: true }
+  );
+
+  engine.dispose();
+});
+
+test("plain-text filters.txt fallback does not overwrite already-committed native sync override", async () => {
+  const harness = createMockBrowserHarness();
+  let markPlainFiltersRequested;
+  const plainFiltersRequestedPromise = new Promise((resolve) => {
+    markPlainFiltersRequested = resolve;
+  });
+  let resolvePlainFilters;
+  const plainFiltersPromise = new Promise((resolve) => {
+    resolvePlainFilters = resolve;
+  });
+
+  const mockFetch = async (url) => {
+    if (url === "mock://filters.txt.gz") {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (url === "mock://filters.txt") {
+      markPlainFiltersRequested();
+      return plainFiltersPromise;
+    }
+    if (url === "mock://allowlist.txt") {
+      return new Response("synced-override.example\n", { status: 200 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const engine = startExtension(harness.browser, { fetchImpl: mockFetch, statsThrottleMs: 15 });
+
+  harness.portListeners[0]({ type: "filter_sync_start", totalChunks: 1 });
+  harness.portListeners[0]({
+    type: "filter_sync_chunk",
+    index: 0,
+    blocked: ["synced-override.example"],
+    allowed: [],
+  });
+  harness.portListeners[0]({ type: "filter_sync_commit", totalChunks: 1 });
+
+  await plainFiltersRequestedPromise;
+  resolvePlainFilters(new Response("stale-bundled.example\n", { status: 200 }));
+  await engine.readyPromise;
+
+  const requestListener = harness.getRequestListener();
+  assert.deepEqual(
+    requestListener({ url: "https://synced-override.example/ad.js", type: "script" }),
+    { cancel: true }
+  );
+  assert.deepEqual(
+    requestListener({ url: "https://stale-bundled.example/ad.js", type: "script" }),
+    {}
+  );
+
+  engine.dispose();
+});

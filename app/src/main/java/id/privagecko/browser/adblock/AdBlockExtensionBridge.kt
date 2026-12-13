@@ -2,6 +2,8 @@ package id.privagecko.browser.adblock
 
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.UiThread
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +14,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
 import org.mozilla.gecko.util.GeckoBundle
-import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.WebExtension
 
@@ -115,25 +116,43 @@ class AdBlockExtensionBridge(
         }
 
         runOnMainThread {
-            runtime.webExtensionController
-                .ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
-                .then { ext ->
-                    if (ext == null) {
-                        GeckoResult.fromValue(null)
-                    } else if (!ext.metaData.allowedInPrivateBrowsing) {
-                        runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
-                    } else {
-                        GeckoResult.fromValue(ext)
+            ensureBuiltInExtensionOnUiThread()
+        }
+    }
+
+    @UiThread
+    private fun ensureBuiltInExtensionOnUiThread() {
+        runtime.webExtensionController
+            .ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
+            .accept(
+                { ext ->
+                    mainHandler.post {
+                        configureAndAttachExtensionOnUiThread(ext)
+                    }
+                },
+                { _ ->
+                    synchronized(stateLock) {
+                        installStarted = false
                     }
                 }
+            )
+    }
+
+    @UiThread
+    private fun configureAndAttachExtensionOnUiThread(ext: WebExtension?) {
+        if (ext == null) {
+            synchronized(stateLock) {
+                installStarted = false
+            }
+            return
+        }
+        if (!ext.metaData.allowedInPrivateBrowsing) {
+            runtime.webExtensionController
+                .setAllowedInPrivateBrowsing(ext, true)
                 .accept(
-                    { ext ->
-                        if (ext != null) {
-                            ext.setMessageDelegate(messageDelegate, AdBlockProtocol.NATIVE_APP_ID)
-                        } else {
-                            synchronized(stateLock) {
-                                installStarted = false
-                            }
+                    { updatedExt ->
+                        mainHandler.post {
+                            attachMessageDelegateOnUiThread(updatedExt)
                         }
                     },
                     { _ ->
@@ -142,6 +161,19 @@ class AdBlockExtensionBridge(
                         }
                     }
                 )
+        } else {
+            attachMessageDelegateOnUiThread(ext)
+        }
+    }
+
+    @UiThread
+    private fun attachMessageDelegateOnUiThread(ext: WebExtension?) {
+        if (ext != null) {
+            ext.setMessageDelegate(messageDelegate, AdBlockProtocol.NATIVE_APP_ID)
+        } else {
+            synchronized(stateLock) {
+                installStarted = false
+            }
         }
     }
 
@@ -201,14 +233,25 @@ class AdBlockExtensionBridge(
         }
     }
 
-    fun syncStoredFilters() {
-        synchronized(stateLock) {
-            val port = activePort ?: return
-            startAndLaunchFilterSyncLocked(port)
+    fun syncStoredFilters(onComplete: (() -> Unit)? = null) {
+        val started = synchronized(stateLock) {
+            val port = activePort
+            if (port == null) {
+                false
+            } else {
+                startAndLaunchFilterSyncLocked(port, onComplete)
+                true
+            }
+        }
+        if (!started && onComplete != null) {
+            runOnMainThread(onComplete)
         }
     }
 
-    private fun startAndLaunchFilterSyncLocked(port: WebExtension.Port) {
+    private fun startAndLaunchFilterSyncLocked(
+        port: WebExtension.Port,
+        onComplete: (() -> Unit)? = null
+    ) {
         syncGeneration += 1L
         val generation = syncGeneration
         syncJob?.cancel()
@@ -216,38 +259,69 @@ class AdBlockExtensionBridge(
         val job = ioScope.launch(start = CoroutineStart.LAZY) {
             val stored = try {
                 filterStore.loadOverride()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 null
-            } ?: return@launch
+            }
 
             ensureActive()
             if (!isSyncValid(port, generation)) return@launch
+
+            if (stored == null) {
+                invokeSyncCompletionIfValid(port, generation, onComplete)
+                return@launch
+            }
 
             val messages = try {
                 AdBlockProtocol.buildFilterSyncMessages(
                     blockedDomains = stored.blockedDomains,
                     allowedDomains = stored.allowedDomains
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
+                invokeSyncCompletionIfValid(port, generation, onComplete)
                 return@launch
             }
 
             ensureActive()
-            if (!isSyncValid(port, generation) || messages.isEmpty()) return@launch
+            if (!isSyncValid(port, generation)) return@launch
+
+            if (messages.isEmpty()) {
+                invokeSyncCompletionIfValid(port, generation, onComplete)
+                return@launch
+            }
 
             mainHandler.post {
-                deliverSyncMessages(port, generation, messages, index = 0)
+                deliverSyncMessages(port, generation, messages, index = 0, onComplete = onComplete)
             }
         }
         syncJob = job
         job.start()
     }
 
+    private fun invokeSyncCompletionIfValid(
+        port: WebExtension.Port,
+        generation: Long,
+        onComplete: (() -> Unit)?
+    ) {
+        if (onComplete == null || !isSyncValid(port, generation)) {
+            return
+        }
+        runOnMainThread {
+            if (isSyncValid(port, generation)) {
+                onComplete()
+            }
+        }
+    }
+
     private fun deliverSyncMessages(
         port: WebExtension.Port,
         generation: Long,
         messages: List<JSONObject>,
-        index: Int
+        index: Int,
+        onComplete: (() -> Unit)?
     ) {
         if (!isSyncValid(port, generation) || index >= messages.size) {
             return
@@ -258,8 +332,10 @@ class AdBlockExtensionBridge(
         val nextIndex = index + 1
         if (nextIndex < messages.size) {
             mainHandler.post {
-                deliverSyncMessages(port, generation, messages, nextIndex)
+                deliverSyncMessages(port, generation, messages, nextIndex, onComplete)
             }
+        } else {
+            onComplete?.invoke()
         }
     }
 

@@ -211,12 +211,22 @@ export function startExtension(browserApi, options = {}) {
     return { cancel: true };
   }
 
+  async function loadBundledFilterListText() {
+    const filtersGzipUrl = browserApi.runtime.getURL("filters.txt.gz");
+    try {
+      return await loadGzipText(filtersGzipUrl, fetchImpl);
+    } catch (_err) {
+      // AGP MergedAssetWriter strips the .gz suffix inside packaged APKs, emitting plain-text filters.txt.
+      const filtersPlainUrl = browserApi.runtime.getURL("filters.txt");
+      return await loadPlainText(filtersPlainUrl, fetchImpl);
+    }
+  }
+
   async function loadBundledFilters() {
     try {
-      const filtersUrl = browserApi.runtime.getURL("filters.txt.gz");
       const allowlistUrl = browserApi.runtime.getURL("allowlist.txt");
       const [filtersText, allowlistText] = await Promise.all([
-        loadGzipText(filtersUrl, fetchImpl),
+        loadBundledFilterListText(),
         loadPlainText(allowlistUrl, fetchImpl),
       ]);
       if (!hasSyncedOverride) {
