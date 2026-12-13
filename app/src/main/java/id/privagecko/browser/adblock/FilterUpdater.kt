@@ -7,6 +7,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -66,16 +67,17 @@ class FilterUpdater(
     private val store: FilterStore,
     private val httpClient: FilterHttpClient = UrlConnectionFilterHttpClient(),
     private val minValidDomains: Int = DEFAULT_MIN_VALID_DOMAINS,
-    private val clockIso: () -> String = { Instant.now().truncatedTo(ChronoUnit.SECONDS).toString() }
+    private val clockIso: () -> String = { Instant.now().truncatedTo(ChronoUnit.SECONDS).toString() },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    suspend fun updateFromOfficialSources(): UpdateResult {
+    suspend fun updateFromOfficialSources(): UpdateResult = withContext(ioDispatcher) {
         val adguardText = when (val fetchResult = fetchSourceText(ADGUARD_DNS_URL)) {
             is FetchSourceOutcome.Content -> fetchResult.text
-            is FetchSourceOutcome.Failed -> return UpdateResult.Failure(fetchResult.userMessage)
+            is FetchSourceOutcome.Failed -> return@withContext UpdateResult.Failure(fetchResult.userMessage)
         }
         val abpindoText = when (val fetchResult = fetchSourceText(ABPINDO_URL)) {
             is FetchSourceOutcome.Content -> fetchResult.text
-            is FetchSourceOutcome.Failed -> return UpdateResult.Failure(fetchResult.userMessage)
+            is FetchSourceOutcome.Failed -> return@withContext UpdateResult.Failure(fetchResult.userMessage)
         }
 
         val adguardRules = FilterListParser.parseText(adguardText)
@@ -96,7 +98,7 @@ class FilterUpdater(
         val finalBlocked = mergedBlocked - mergedAllowed
 
         if (finalBlocked.size < minValidDomains) {
-            return UpdateResult.Failure(
+            return@withContext UpdateResult.Failure(
                 "Jumlah domain filter terlalu sedikit (${finalBlocked.size} domain); daftar filter sebelumnya tetap dipertahankan."
             )
         }
@@ -108,7 +110,7 @@ class FilterUpdater(
             sourceLabel = OFFICIAL_SOURCE_LABEL
         )
 
-        return try {
+        try {
             store.saveAtomically(
                 rules = ParsedFilterRules(
                     blockedDomains = finalBlocked,
@@ -157,13 +159,16 @@ class FilterUpdater(
     }
 
     private fun looksLikeHtmlResponse(text: String): Boolean {
-        val normalized = text
-            .trimStart('\uFEFF')
-            .trimStart()
-            .lowercase(Locale.ROOT)
-        return normalized.startsWith("<!doctype") ||
-            normalized.startsWith("<html") ||
-            (normalized.startsWith("<") && normalized.contains("<html"))
+        var idx = 0
+        val len = text.length
+        while (idx < len && (text[idx] == '\uFEFF' || text[idx].isWhitespace())) {
+            idx++
+        }
+        if (idx >= len) return false
+        val head = text.substring(idx, minOf(len, idx + 2048)).lowercase(Locale.ROOT)
+        return head.startsWith("<!doctype") ||
+            head.startsWith("<html") ||
+            (head.startsWith("<") && head.contains("<html"))
     }
 
     private sealed class FetchSourceOutcome {

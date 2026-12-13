@@ -4,9 +4,16 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -285,5 +292,72 @@ class FilterUpdaterTest {
         assertTrue(meta.updatedAtIso.endsWith("Z"))
         Instant.parse(meta.updatedAtIso)
         assertEquals(1000, store.loadOverride()?.blockedDomains?.size)
+    }
+
+    @Test
+    fun dispatchesWorkOntoInjectedIoDispatcher() = runTest {
+        val store = FilterStore(tempFolder.newFolder("adblock_dispatcher"))
+        val callerExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "privagecko-caller-main")
+        }
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "privagecko-injected-io")
+        }
+        val baseIoDispatcher = ioExecutor.asCoroutineDispatcher()
+        val ioDispatchCount = AtomicInteger(0)
+        val recordingIoDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                ioDispatchCount.incrementAndGet()
+                baseIoDispatcher.dispatch(context, block)
+            }
+        }
+
+        try {
+            val fetchThreads = mutableListOf<String>()
+            var clockThreadName: String? = null
+            val updater = FilterUpdater(
+                store = store,
+                httpClient = FilterHttpClient { url ->
+                    fetchThreads += Thread.currentThread().name
+                    when (url) {
+                        FilterUpdater.ADGUARD_DNS_URL -> "||a.com^\n||b.com^\n"
+                        FilterUpdater.ABPINDO_URL -> "||c.id^\n"
+                        else -> ""
+                    }
+                },
+                minValidDomains = 3,
+                clockIso = {
+                    clockThreadName = Thread.currentThread().name
+                    "2026-12-13T11:10:00Z"
+                },
+                ioDispatcher = recordingIoDispatcher
+            )
+
+            var callerThreadBefore: String? = null
+            var callerThreadAfter: String? = null
+            val result = withContext(callerExecutor.asCoroutineDispatcher()) {
+                callerThreadBefore = Thread.currentThread().name
+                val outcome = updater.updateFromOfficialSources()
+                callerThreadAfter = Thread.currentThread().name
+                outcome
+            }
+
+            assertEquals("privagecko-caller-main", callerThreadBefore)
+            assertEquals("privagecko-caller-main", callerThreadAfter)
+            assertTrue("Expected ioDispatcher.dispatch to be invoked", ioDispatchCount.get() >= 1)
+            assertEquals(listOf("privagecko-injected-io", "privagecko-injected-io"), fetchThreads)
+            assertEquals("privagecko-injected-io", clockThreadName)
+            assertNotEquals(callerThreadBefore, clockThreadName)
+            assertEquals(
+                UpdateResult.Success(
+                    FilterMetadata(3, 0, "2026-12-13T11:10:00Z", "Online (AdGuard + ABPindo)")
+                ),
+                result
+            )
+            assertEquals(listOf("a.com", "b.com", "c.id"), store.loadOverride()?.blockedDomains)
+        } finally {
+            callerExecutor.shutdownNow()
+            ioExecutor.shutdownNow()
+        }
     }
 }
