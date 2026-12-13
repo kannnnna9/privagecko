@@ -1,0 +1,194 @@
+name: Build and Release Signed APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: Build, Verify & Publish arm64-v8a Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure Android SDK Platform 36 and Build-Tools 35.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "${SDKMANAGER}" ]; then
+            echo "ERROR: sdkmanager not found under ANDROID_HOME=${ANDROID_HOME}" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          set -o pipefail
+          "${SDKMANAGER}" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Run offline filter and WebExtension matcher tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts/test_build_filters.py -v
+          node --test scripts/test_webext_matcher.mjs
+
+      - name: Run release JVM unit tests and release lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testReleaseUnitTest :app:lintVitalRelease --console=plain
+
+      - name: Prepare release signing keystore
+        shell: bash
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.PRIVAGECKO_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.PRIVAGECKO_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.PRIVAGECKO_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.PRIVAGECKO_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="${RUNNER_TEMP}/privagecko-release.jks"
+          if [ -n "${SECRET_KEYSTORE_BASE64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_ALIAS}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            printf '%s' "${SECRET_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_PATH}"
+            chmod 600 "${KEYSTORE_PATH}"
+            {
+              echo "PRIVAGECKO_KEYSTORE_PATH=${KEYSTORE_PATH}"
+              echo "PRIVAGECKO_STORE_PASSWORD=${SECRET_STORE_PASSWORD}"
+              echo "PRIVAGECKO_KEY_ALIAS=${SECRET_KEY_ALIAS}"
+              echo "PRIVAGECKO_KEY_PASSWORD=${SECRET_KEY_PASSWORD}"
+              echo "SIGNING_MODE=persistent-secret"
+            } >> "${GITHUB_ENV}"
+          else
+            STORE_PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::${STORE_PASS}"
+            keytool -genkeypair -v \
+              -storetype PKCS12 \
+              -keystore "${KEYSTORE_PATH}" \
+              -alias privagecko-release \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "${STORE_PASS}" \
+              -keypass "${STORE_PASS}" \
+              -dname "CN=PrivaGecko, OU=Mobile, O=PrivaGecko, L=Jakarta, ST=DKI Jakarta, C=ID" >/dev/null 2>&1
+            chmod 600 "${KEYSTORE_PATH}"
+            {
+              echo "PRIVAGECKO_KEYSTORE_PATH=${KEYSTORE_PATH}"
+              echo "PRIVAGECKO_STORE_PASSWORD=${STORE_PASS}"
+              echo "PRIVAGECKO_KEY_ALIAS=privagecko-release"
+              echo "PRIVAGECKO_KEY_PASSWORD=${STORE_PASS}"
+              echo "SIGNING_MODE=ephemeral-ci"
+            } >> "${GITHUB_ENV}"
+          fi
+
+      - name: Assemble and verify signed release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease --console=plain
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+
+          SIGN_OUT="$("${BUILD_TOOLS}/apksigner" verify --verbose --print-certs "${APK_SRC}")"
+          echo "${SIGN_OUT}"
+          CERT_SHA256="$(printf '%s\n' "${SIGN_OUT}" | grep -m1 'Signer #1 certificate SHA-256 digest:' | awk '{print $NF}')"
+
+          BADGING="$("${BUILD_TOOLS}/aapt2" dump badging "${APK_SRC}")"
+          printf '%s\n' "${BADGING}" | grep -E "^(package:|native-code:|launchable-activity:)"
+          if printf '%s\n' "${BADGING}" | grep -q "application-debuggable"; then
+            echo "ERROR: release APK is unexpectedly debuggable" >&2
+            exit 1
+          fi
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          else
+            TAG_NAME="${{ inputs.tag }}"
+            TAG_NAME="${TAG_NAME:-v0.1.0}"
+          fi
+
+          APK_NAME="PrivaGecko-${TAG_NAME}-arm64-v8a.apk"
+          APK_OUT="${RUNNER_TEMP}/${APK_NAME}"
+          cp "${APK_SRC}" "${APK_OUT}"
+          APK_BYTES="$(stat -c%s "${APK_OUT}")"
+          APK_SHA256="$(sha256sum "${APK_OUT}" | awk '{print $1}')"
+          (cd "${RUNNER_TEMP}" && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+
+          {
+            echo "RELEASE_TAG=${TAG_NAME}"
+            echo "APK_NAME=${APK_NAME}"
+            echo "APK_OUT=${APK_OUT}"
+            echo "APK_BYTES=${APK_BYTES}"
+            echo "APK_SHA256=${APK_SHA256}"
+            echo "CERT_SHA256=${CERT_SHA256}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Publish public GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          cat > "${NOTES_FILE}" <<EOF
+          ## PrivaGecko ${RELEASE_TAG} — Browser Privasi Ephemeral (GeckoView + Hybrid AdBlock)
+
+          Browser Android ringan, single-tab, permanen incognito (*ephemeral*) berbasis **Mozilla GeckoView** (\`arm64-v8a\`) dengan **Hybrid AdBlock** bawaan (**AdGuard DNS Filter + ABPindo**).
+
+          ### Fitur Utama
+          - **Permanen Private / Ephemeral**: Setiap sesi menggunakan \`usePrivateMode(true)\`, \`AntiTracking.STRICT\`, isolasi cookie lintas-situs (\`ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS\`), \`SafeBrowsing.DEFAULT\`, \`FLAG_SECURE\`, \`flagNoPersonalizedLearning\`, serta pembersihan \`ClearFlags.ALL\` saat cold-start, tombol **Reset 1-tap**, dan saat aplikasi ditutup/swipe dari Recents.
+          - **Hybrid AdBlock (203.290 domain diblokir + 11 allowlist)**: Filter offline bawaan dari AdGuard DNS Filter + ABPindo melalui WebExtension MV2 bawaan, dilengkapi pembaruan online (**Perbarui Filter**) yang disimpan terpisah di \`filesDir/adblock/\` sehingga tidak terhapus oleh Reset sesi.
+          - **Tolak Unduhan In-App -> Handoff Eksternal**: Unduhan file ditolak di dalam browser (\`response.body\` langsung ditutup) dan diarahkan melalui dialog konfirmasi + Android Chooser ke pengunduh eksternal seperti **1DM+**.
+          - **Ramah VPN Eksternal & Launcher-Only**: Tanpa \`VpnService\`, izin deklarasi hanya \`INTERNET\` dan \`ACCESS_NETWORK_STATE\`, dan hanya terbuka lewat ikon launcher.
+
+          ### Detail & Verifikasi APK
+          - **File**: \`${APK_NAME}\` (${APK_BYTES} bytes)
+          - **ABI**: \`arm64-v8a\` (cocok untuk Qualcomm Snapdragon 8s Gen 3 / ARMv9 64-bit)
+          - **Package**: \`id.privagecko.browser\` (non-debuggable, APK Signature Scheme v2)
+          - **SHA-256 APK**: \`${APK_SHA256}\`
+          - **SHA-256 Sertifikat Signer (RSA-2048)**: \`${CERT_SHA256}\`
+          - **Mode Signing**: \`${SIGNING_MODE}\` (jika menggunakan \`ephemeral-ci\`, instalasi update di masa depan dengan keystore berbeda memerlukan uninstall versi sebelumnya; untuk kunci persisten, tambahkan GitHub Secrets \`PRIVAGECKO_KEYSTORE_BASE64\`, \`PRIVAGECKO_STORE_PASSWORD\`, \`PRIVAGECKO_KEY_ALIAS\`, dan \`PRIVAGECKO_KEY_PASSWORD\`).
+          EOF
+          sed -i 's/^          //' "${NOTES_FILE}"
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release edit "${RELEASE_TAG}" \
+              --title "PrivaGecko ${RELEASE_TAG} (arm64-v8a)" \
+              --notes-file "${NOTES_FILE}"
+            gh release upload "${RELEASE_TAG}" "${APK_OUT}" "${RUNNER_TEMP}/SHA256SUMS.txt" --clobber
+          else
+            gh release create "${RELEASE_TAG}" "${APK_OUT}" "${RUNNER_TEMP}/SHA256SUMS.txt" \
+              --target "${GITHUB_SHA}" \
+              --title "PrivaGecko ${RELEASE_TAG} (arm64-v8a)" \
+              --notes-file "${NOTES_FILE}"
+          fi
