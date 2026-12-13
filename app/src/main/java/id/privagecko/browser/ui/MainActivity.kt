@@ -1,9 +1,13 @@
 package id.privagecko.browser.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -11,6 +15,8 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
@@ -32,6 +38,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import id.privagecko.browser.R
 import id.privagecko.browser.adblock.DomainCount
 import id.privagecko.browser.adblock.FilterMetadata
+import id.privagecko.browser.crash.CrashReporter
 import id.privagecko.browser.databinding.ActivityMainBinding
 import id.privagecko.browser.navigation.DownloadRequest
 import id.privagecko.browser.session.BackOutcome
@@ -74,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var lastSubmittedDomains: List<DomainCount>? = null
     private var activeToast: Toast? = null
     private var activeDialog: AlertDialog? = null
+    private var crashLogDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +100,11 @@ class MainActivity : AppCompatActivity() {
         binding.geckoView.isSaveEnabled = false
         binding.geckoView.autofillEnabled = false
 
+        viewModel.sessionDetachHandler = { session ->
+            if (binding.geckoView.session === session) {
+                binding.geckoView.releaseSession()
+            }
+        }
         val session = viewModel.getOrCreatePrivateSession()
         binding.geckoView.setSession(session)
 
@@ -99,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         setupBackNavigation()
         observeViewModel()
+        showPendingCrashLogIfAny()
     }
 
     override fun onStart() {
@@ -111,6 +125,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        crashLogDialog?.dismiss()
+        crashLogDialog = null
+        viewModel.sessionDetachHandler = null
         binding.geckoView.releaseSession()
         if (isFinishing && !isChangingConfigurations) {
             viewModel.closeCurrentSession()
@@ -660,6 +677,41 @@ class MainActivity : AppCompatActivity() {
             }
             .setOnDismissListener { activeDialog = null }
             .show()
+    }
+
+    private fun showPendingCrashLogIfAny() {
+        // consume() deletes the file, so the report is shown at most once.
+        val log = CrashReporter.consumePendingLog(applicationContext) ?: return
+        if (isFinishing || isDestroyed) return
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val textView = TextView(this).apply {
+            text = log
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val scroll = ScrollView(this).apply { addView(textView) }
+        crashLogDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.crash_dialog_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.crash_dialog_copy) { _, _ ->
+                copyCrashLog(log)
+            }
+            .setNegativeButton(R.string.crash_dialog_close, null)
+            .setOnDismissListener { crashLogDialog = null }
+            .show()
+    }
+
+    private fun copyCrashLog(log: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.crash_clip_label), log))
+        }
+        // Android 13+ shows its own clipboard confirmation.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            showToast(getString(R.string.toast_crash_log_copied))
+        }
     }
 
     private fun readBundledFilterMetadata(): FilterMetadata {

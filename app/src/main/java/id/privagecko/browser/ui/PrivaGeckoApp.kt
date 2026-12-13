@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import id.privagecko.browser.adblock.AdBlockExtensionBridge
 import id.privagecko.browser.adblock.FilterStore
+import id.privagecko.browser.crash.CrashReporter
 import id.privagecko.browser.session.GeckoRuntimeProvider
+import id.privagecko.browser.session.ProcessGuard
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +24,21 @@ class PrivaGeckoApp : Application() {
     @Volatile
     private var adBlockBridge: AdBlockExtensionBridge? = null
 
+    /**
+     * True only in the app's main process. GeckoView runs many child service processes
+     * (`:tab_*`, `:isolatedTab_*`, `:gpu_*`, ...) that also execute [onCreate]; creating a
+     * parent GeckoRuntime there breaks the child and force-closes content.
+     */
+    var isMainProcess: Boolean = false
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        isMainProcess = ProcessGuard.isMainProcess(this)
+        if (!isMainProcess) {
+            return
+        }
+        CrashReporter.install(this)
         GeckoRuntimeProvider.clearAllEphemeralData(this)
     }
 

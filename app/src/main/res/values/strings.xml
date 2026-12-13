@@ -66,4 +66,11 @@
     <string name="toast_no_downloader_app">Tidak ada aplikasi pengunduh eksternal terpasang (seperti 1DM+)</string>
 
     <string name="toast_session_crash_recovered">Halaman direset demi stabilitas sesi privat</string>
+
+    <!-- Local crash log (stored on-device only) -->
+    <string name="crash_dialog_title">Aplikasi sempat crash</string>
+    <string name="crash_dialog_copy">Salin</string>
+    <string name="crash_dialog_close">Tutup</string>
+    <string name="crash_clip_label" translatable="false">PrivaGecko crash log</string>
+    <string name="toast_crash_log_copied">Log crash disalin</string>
 </resources>

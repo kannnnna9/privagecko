@@ -236,11 +236,20 @@ class BrowserViewModel(
         bridge.installAndConnect(controller.state.value.isAdBlockEnabled)
     }
 
+    /**
+     * Set by the hosting Activity (UI thread). Invoked on the UI thread with a session that is
+     * about to be closed because its content process crashed or was killed, so the host can
+     * `GeckoView.releaseSession()` it first. Cleared by the host in onDestroy.
+     */
+    var sessionDetachHandler: ((GeckoSession) -> Unit)? = null
+
     fun getOrCreatePrivateSession(): GeckoSession {
         currentSession?.let { existing ->
             if (existing.isOpen) {
                 return existing
             }
+            // Stale (e.g. crashed while no Activity was attached): drop delegates first.
+            closeCurrentSession()
         }
         return createAndOpenPrivateSession()
     }
@@ -272,7 +281,13 @@ class BrowserViewModel(
 
     fun submitNavigation(rawInput: String) {
         val resolvedUrl = controller.onSubmitInput(rawInput) ?: return
+        val previous = currentSession
         val session = getOrCreatePrivateSession()
+        if (session !== previous) {
+            // The previous session was closed (e.g. content crash not yet handled); make sure
+            // the host attaches the replacement instead of keeping the closed one.
+            _uiEvents.trySend(BrowserUiEvent.AttachRecoveredSession(session))
+        }
         bridge.resetStats()
         session.loadUri(resolvedUrl)
     }
@@ -345,6 +360,11 @@ class BrowserViewModel(
 
     private fun handleSessionInterruption(crashedSession: GeckoSession) {
         mainHandler.post {
+            // GeckoView throws "Trying to display a view with invalid session" if it still
+            // holds a closed session when (re)attached, so the host must release the crashed
+            // session from its GeckoView BEFORE it is closed and replaced (UI thread).
+            // Always offered to the host (it checks identity), even if already superseded.
+            sessionDetachHandler?.invoke(crashedSession)
             if (currentSession !== crashedSession) return@post
             val fresh = replaceWithFreshPrivateSession()
             bridge.resetStats()
@@ -355,6 +375,7 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        sessionDetachHandler = null
         bridge.setStatsListener(null)
         mainHandler.removeCallbacksAndMessages(null)
         closeCurrentSession()

@@ -146,7 +146,9 @@ class AdBlockExtensionBridge(
             }
             return
         }
-        if (!ext.metaData.allowedInPrivateBrowsing) {
+        @Suppress("UNNECESSARY_SAFE_CALL", "SENSELESS_COMPARISON")
+        val allowedInPrivate = ext.metaData?.allowedInPrivateBrowsing == true
+        if (!allowedInPrivate) {
             runtime.webExtensionController
                 .setAllowedInPrivateBrowsing(ext, true)
                 .accept(
