@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.1.0)"
+        description: "Release tag name (e.g. v0.2.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
 
 permissions:
   contents: write
@@ -134,7 +134,7 @@ jobs:
             TAG_NAME="${GITHUB_REF_NAME}"
           else
             TAG_NAME="${{ inputs.tag }}"
-            TAG_NAME="${TAG_NAME:-v0.1.0}"
+            TAG_NAME="${TAG_NAME:-v0.2.0}"
           fi
 
           APK_NAME="PrivaGecko-${TAG_NAME}-arm64-v8a.apk"
@@ -165,9 +165,14 @@ jobs:
 
           Browser Android ringan, single-tab, permanen incognito (*ephemeral*) berbasis **Mozilla GeckoView** (\`arm64-v8a\`) dengan **Hybrid AdBlock** bawaan (**AdGuard DNS Filter + ABPindo**).
 
+          ### Perubahan di ${RELEASE_TAG}
+          - **Perbaikan Stabilitas / Force-Close**: Guard inisialisasi \`GeckoRuntime\` agar hanya berjalan di proses utama (mencegah proses child GeckoView seperti \`:tab_*\` / \`:isolatedTab_*\` / \`:gpu_*\` memicu pembuatan runtime induk di \`Application.onCreate\`), akses \`WebExtension.metaData\` dibuat null-safe, serta \`GeckoView.releaseSession()\` dijalankan sebelum menutup sesi saat pemulihan crash.
+          - **Log Crash Lokal Sementara**: Exception tidak tertangani di proses utama disimpan secara lokal di perangkat (tanpa jaringan, URL disanitasi menjadi \`<url>\`), ditampilkan sekali pada peluncuran berikutnya dengan tombol **Salin**, lalu langsung dihapus.
+          - **Redesign UI Dark Utilitarian**: Tema gelap permanen (\`#0B0B0C\` / \`#141416\`) dengan satu warna aksen amber (\`#E0A43A\`), tipografi monospace untuk URL dan angka, garis pemisah tipis 1dp tanpa kartu/chip/badge, address bar di atas, navigasi bawah berbasis ikon, serta ikon launcher gelap & monochrome yang diperbaiki.
+
           ### Fitur Utama
-          - **Permanen Private / Ephemeral**: Setiap sesi menggunakan \`usePrivateMode(true)\`, \`AntiTracking.STRICT\`, isolasi cookie lintas-situs (\`ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS\`), \`SafeBrowsing.DEFAULT\`, \`FLAG_SECURE\`, \`flagNoPersonalizedLearning\`, serta pembersihan \`ClearFlags.ALL\` saat cold-start, tombol **Reset 1-tap**, dan saat aplikasi ditutup/swipe dari Recents.
-          - **Hybrid AdBlock (203.290 domain diblokir + 11 allowlist)**: Filter offline bawaan dari AdGuard DNS Filter + ABPindo melalui WebExtension MV2 bawaan, dilengkapi pembaruan online (**Perbarui Filter**) yang disimpan terpisah di \`filesDir/adblock/\` sehingga tidak terhapus oleh Reset sesi.
+          - **Permanen Private / Ephemeral**: Setiap sesi menggunakan \`usePrivateMode(true)\`, \`AntiTracking.STRICT\`, isolasi cookie lintas-situs (\`ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS\`), \`SafeBrowsing.DEFAULT\`, \`FLAG_SECURE\`, \`flagNoPersonalizedLearning\`, serta pembersihan \`ClearFlags.ALL\` saat cold-start, tombol Reset, dan saat aplikasi ditutup/swipe dari Recents.
+          - **Hybrid AdBlock (203.290 domain diblokir + 11 allowlist)**: Filter offline bawaan dari AdGuard DNS Filter + ABPindo melalui WebExtension MV2 bawaan, dilengkapi pembaruan online (**perbarui filter**) yang disimpan terpisah di \`filesDir/adblock/\` sehingga tidak terhapus oleh Reset sesi.
           - **Tolak Unduhan In-App -> Handoff Eksternal**: Unduhan file ditolak di dalam browser (\`response.body\` langsung ditutup) dan diarahkan melalui dialog konfirmasi + Android Chooser ke pengunduh eksternal seperti **1DM+**.
           - **Ramah VPN Eksternal & Launcher-Only**: Tanpa \`VpnService\`, izin deklarasi hanya \`INTERNET\` dan \`ACCESS_NETWORK_STATE\`, dan hanya terbuka lewat ikon launcher.
 
@@ -177,7 +182,7 @@ jobs:
           - **Package**: \`id.privagecko.browser\` (non-debuggable, APK Signature Scheme v2)
           - **SHA-256 APK**: \`${APK_SHA256}\`
           - **SHA-256 Sertifikat Signer (RSA-2048)**: \`${CERT_SHA256}\`
-          - **Mode Signing**: \`${SIGNING_MODE}\` (jika menggunakan \`ephemeral-ci\`, instalasi update di masa depan dengan keystore berbeda memerlukan uninstall versi sebelumnya; untuk kunci persisten, tambahkan GitHub Secrets \`PRIVAGECKO_KEYSTORE_BASE64\`, \`PRIVAGECKO_STORE_PASSWORD\`, \`PRIVAGECKO_KEY_ALIAS\`, dan \`PRIVAGECKO_KEY_PASSWORD\`).
+          - **Mode Signing**: \`${SIGNING_MODE}\` (jika menggunakan \`ephemeral-ci\`, uninstall PrivaGecko versi sebelumnya sebelum menginstal rilis baru karena sertifikat CI berbeda tiap build; untuk kunci persisten, tambahkan GitHub Secrets \`PRIVAGECKO_KEYSTORE_BASE64\`, \`PRIVAGECKO_STORE_PASSWORD\`, \`PRIVAGECKO_KEY_ALIAS\`, dan \`PRIVAGECKO_KEY_PASSWORD\`).
           EOF
           sed -i 's/^          //' "${NOTES_FILE}"
 
