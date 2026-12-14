@@ -3,8 +3,8 @@
     <string name="app_name">PrivaGecko</string>
 
     <!-- Top Bar -->
-    <string name="address_hint">Cari via DuckDuckGo / URL...</string>
-    <string name="adblock_off_short">Off</string>
+    <string name="address_hint">cari atau ketik url</string>
+    <string name="adblock_off_short">off</string>
     <string name="cd_shield_panel_toggle">Buka atau tutup Panel AdBlock</string>
     <string name="cd_security_secure">Koneksi terenkripsi HTTPS</string>
     <string name="cd_security_insecure">Koneksi tidak terenkripsi</string>
@@ -14,41 +14,35 @@
     <string name="cd_clear_input">Hapus teks</string>
 
     <!-- Home View -->
-    <string name="home_title">Sesi Privat Aktif</string>
-    <string name="home_subtitle">1 tab • Tidak menyimpan riwayat</string>
-    <string name="home_search_hint">Cari via DuckDuckGo / URL...</string>
+    <string name="home_wordmark" translatable="false">privagecko</string>
+    <string name="home_search_hint">cari atau ketik url</string>
     <string name="home_search_go_cd">Cari atau buka URL</string>
-    <string name="chip_ephemeral_history">Histori hilang saat keluar</string>
-    <string name="chip_adblock_on">AdBlock aktif</string>
-    <string name="chip_adblock_off">AdBlock nonaktif</string>
-    <string name="chip_etp_active">Gecko ETP Aktif</string>
+    <string name="home_status_adblock_on_rules">adblock on · %1$s aturan</string>
+    <string name="home_status_adblock_on">adblock on</string>
+    <string name="home_status_adblock_off">adblock off</string>
 
     <!-- AdBlock Panel -->
-    <string name="panel_title">Panel AdBlock</string>
+    <string name="panel_title">adblock</string>
     <string name="panel_close_cd">Tutup Panel AdBlock</string>
-    <string name="panel_switch_label">AdBlock Offline + Online</string>
-    <string name="panel_switch_subtitle">Memblokir iklan &amp; pelacak di domain terdaftar</string>
-    <string name="panel_blocked_count_label">Permintaan diblokir pada halaman ini</string>
-    <string name="panel_top_domains_title">Domain terblokir teratas (RAM)</string>
-    <string name="panel_top_domains_empty">Belum ada domain diblokir pada halaman ini</string>
-    <string name="panel_filter_status_format">%1$s domain • Sumber: %2$s</string>
-    <string name="panel_filter_details_format">Pengecualian: %1$s domain • Pembaruan: %2$s</string>
-    <string name="panel_update_button">Perbarui Filter</string>
-    <string name="panel_updating">Memperbarui filter...</string>
-    <string name="badge_recent_apps">Recent Apps: Tersembunyi</string>
-    <string name="badge_mode_private">Mode: Private Gecko</string>
+    <string name="panel_switch_label">pemblokir aktif</string>
+    <string name="panel_switch_subtitle">blokir iklan &amp; pelacak di domain terdaftar</string>
+    <string name="panel_blocked_count_label">diblokir di halaman ini</string>
+    <string name="panel_top_domains_title">domain terblokir</string>
+    <string name="panel_top_domains_empty">belum ada</string>
+    <string name="panel_filter_section_title">daftar filter</string>
+    <string name="panel_filter_status_format">%1$s blokir · %2$s</string>
+    <string name="panel_filter_details_format">%1$s pengecualian · %2$s</string>
+    <string name="panel_update_button">perbarui filter</string>
+    <string name="panel_updating">memperbarui&#8230;</string>
     <string name="item_blocked_domain_count">%1$d×</string>
-    <string name="filter_source_bundled_fallback">Bawaan (AdGuard DNS + ABPindo)</string>
+    <string name="filter_source_bundled_fallback">bawaan</string>
     <string name="filter_date_unknown">-</string>
 
     <!-- Bottom Bar -->
     <string name="nav_back_cd">Kembali</string>
     <string name="nav_forward_cd">Maju</string>
-    <string name="btn_adblock_on_label">On</string>
-    <string name="btn_adblock_off_label">Off</string>
-    <string name="cd_toggle_adblock_on">AdBlock aktif, ketuk untuk menonaktifkan</string>
-    <string name="cd_toggle_adblock_off">AdBlock nonaktif, ketuk untuk mengaktifkan</string>
-    <string name="btn_reset_label">Reset</string>
+    <string name="cd_adblock_panel_on">AdBlock aktif, %1$s diblokir. Ketuk untuk panel, tahan untuk ubah</string>
+    <string name="cd_adblock_panel_off">AdBlock nonaktif. Ketuk untuk panel, tahan untuk aktifkan</string>
     <string name="btn_reset_cd">Reset sesi, hapus cookie dan histori</string>
 
     <!-- Dialogs & Feedback -->

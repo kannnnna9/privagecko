@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -141,12 +140,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun configureSystemBarsAppearance() {
-        val isDark =
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !isDark
-            isAppearanceLightNavigationBars = !isDark
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
     }
 
@@ -192,11 +188,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnShieldPill.setOnClickListener {
-            clearFocusedInputAndHideKeyboard()
-            controller.toggleAdBlockPanel()
-        }
-
         binding.addressDisplayGroup.setOnClickListener {
             enterAddressEditMode()
         }
@@ -232,6 +223,11 @@ class MainActivity : AppCompatActivity() {
             viewModel.submitNavigation(raw)
         }
 
+        binding.viewHome.tvHomeStatus.setOnClickListener {
+            clearFocusedInputAndHideKeyboard()
+            controller.toggleAdBlockPanel()
+        }
+
         binding.btnReloadStop.setOnClickListener {
             exitAddressEditMode()
             val current = controller.state.value
@@ -261,12 +257,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.cardToggleAdBlock.setOnClickListener {
+        binding.btnAdBlock.setOnClickListener {
             clearFocusedInputAndHideKeyboard()
-            viewModel.toggleAdBlockAndReload()
+            controller.toggleAdBlockPanel()
         }
 
-        binding.cardResetSession.setOnClickListener {
+        binding.btnAdBlock.setOnLongClickListener {
+            clearFocusedInputAndHideKeyboard()
+            viewModel.toggleAdBlockAndReload()
+            true
+        }
+
+        binding.btnResetSession.setOnClickListener {
             performSessionReset()
         }
 
@@ -399,43 +401,26 @@ class MainActivity : AppCompatActivity() {
         binding.viewHome.root.isVisible = showHome
         binding.viewAdblockPanel.root.isVisible = showPanel
 
-        // Top Bar: Shield Pill
-        if (state.isAdBlockEnabled) {
-            val bg = ContextCompat.getColor(this, R.color.pg_shield_active_bg)
-            val fg = ContextCompat.getColor(this, R.color.pg_shield_active_fg)
-            binding.btnShieldPill.setCardBackgroundColor(bg)
-            binding.ivShieldPillIcon.imageTintList = ColorStateList.valueOf(fg)
-            binding.tvShieldPillCount.setTextColor(fg)
-            binding.tvShieldPillCount.text = numberFormatter.format(state.blockedCount)
-        } else {
-            val bg = ContextCompat.getColor(this, R.color.pg_shield_off_bg)
-            val fg = ContextCompat.getColor(this, R.color.pg_shield_off_fg)
-            binding.btnShieldPill.setCardBackgroundColor(bg)
-            binding.ivShieldPillIcon.imageTintList = ColorStateList.valueOf(fg)
-            binding.tvShieldPillCount.setTextColor(fg)
-            binding.tvShieldPillCount.text = getString(R.string.adblock_off_short)
-        }
-
         // Top Bar: Address Display
         if (state.screenMode == ScreenMode.HOME) {
-            val mutedColor = ContextCompat.getColor(this, R.color.pg_on_surface_variant)
+            val mutedColor = ContextCompat.getColor(this, R.color.pg_text_secondary)
             binding.ivAddressSecurity.setImageResource(R.drawable.ic_search)
             binding.ivAddressSecurity.imageTintList = ColorStateList.valueOf(mutedColor)
             binding.ivAddressSecurity.contentDescription = getString(R.string.cd_search_icon)
             binding.tvAddressDisplay.text = getString(R.string.address_hint)
             binding.tvAddressDisplay.setTextColor(mutedColor)
         } else {
-            val primaryTextColor = ContextCompat.getColor(this, R.color.pg_on_surface)
+            val primaryTextColor = ContextCompat.getColor(this, R.color.pg_text_primary)
             if (state.isSecure) {
                 binding.ivAddressSecurity.setImageResource(R.drawable.ic_lock)
                 binding.ivAddressSecurity.imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.pg_secure_lock)
+                    ContextCompat.getColor(this, R.color.pg_text_secondary)
                 )
                 binding.ivAddressSecurity.contentDescription = getString(R.string.cd_security_secure)
             } else {
                 binding.ivAddressSecurity.setImageResource(R.drawable.ic_lock_open)
                 binding.ivAddressSecurity.imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.pg_insecure_tint)
+                    ContextCompat.getColor(this, R.color.pg_accent)
                 )
                 binding.ivAddressSecurity.contentDescription =
                     getString(R.string.cd_security_insecure)
@@ -460,23 +445,22 @@ class MainActivity : AppCompatActivity() {
         binding.progressPageLoad.visibility = if (showProgress) View.VISIBLE else View.INVISIBLE
         binding.progressPageLoad.progress = state.progress
 
-        // Home View Status Chip
+        // Home View Status Line
+        val ruleCount = state.filterMetadata.domainCount
         if (state.isAdBlockEnabled) {
-            binding.viewHome.cardChipAdBlock.setCardBackgroundColor(
-                ContextCompat.getColor(this, R.color.pg_shield_active_bg)
+            binding.viewHome.tvHomeStatus.setTextColor(
+                ContextCompat.getColor(this, R.color.pg_text_secondary)
             )
-            binding.viewHome.tvChipAdBlock.setTextColor(
-                ContextCompat.getColor(this, R.color.pg_shield_active_fg)
-            )
-            binding.viewHome.tvChipAdBlock.text = getString(R.string.chip_adblock_on)
+            binding.viewHome.tvHomeStatus.text = if (ruleCount > 0) {
+                getString(R.string.home_status_adblock_on_rules, numberFormatter.format(ruleCount))
+            } else {
+                getString(R.string.home_status_adblock_on)
+            }
         } else {
-            binding.viewHome.cardChipAdBlock.setCardBackgroundColor(
-                ContextCompat.getColor(this, R.color.pg_shield_off_bg)
+            binding.viewHome.tvHomeStatus.setTextColor(
+                ContextCompat.getColor(this, R.color.pg_text_muted)
             )
-            binding.viewHome.tvChipAdBlock.setTextColor(
-                ContextCompat.getColor(this, R.color.pg_shield_off_fg)
-            )
-            binding.viewHome.tvChipAdBlock.text = getString(R.string.chip_adblock_off)
+            binding.viewHome.tvHomeStatus.text = getString(R.string.home_status_adblock_off)
         }
 
         // AdBlock Panel
@@ -486,6 +470,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.viewAdblockPanel.tvPanelBlockedCount.text =
             numberFormatter.format(state.blockedCount)
+        binding.viewAdblockPanel.tvPanelBlockedCount.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (state.isAdBlockEnabled) R.color.pg_accent else R.color.pg_text_muted
+            )
+        )
 
         if (lastSubmittedDomains != state.topBlockedDomains) {
             lastSubmittedDomains = state.topBlockedDomains
@@ -531,21 +521,23 @@ class MainActivity : AppCompatActivity() {
         binding.btnNavForward.alpha = if (forwardEnabled) 1.0f else 0.38f
 
         if (state.isAdBlockEnabled) {
-            val bg = ContextCompat.getColor(this, R.color.pg_shield_active_bg)
-            val fg = ContextCompat.getColor(this, R.color.pg_shield_active_fg)
-            binding.cardToggleAdBlock.setCardBackgroundColor(bg)
-            binding.ivToggleAdBlockIcon.imageTintList = ColorStateList.valueOf(fg)
-            binding.tvToggleAdBlockLabel.setTextColor(fg)
-            binding.tvToggleAdBlockLabel.text = getString(R.string.btn_adblock_on_label)
-            binding.cardToggleAdBlock.contentDescription = getString(R.string.cd_toggle_adblock_on)
+            val formattedCount = numberFormatter.format(state.blockedCount)
+            val iconColor = ContextCompat.getColor(this, R.color.pg_accent)
+            val countColor = ContextCompat.getColor(
+                this,
+                if (state.blockedCount > 0) R.color.pg_accent else R.color.pg_text_secondary
+            )
+            binding.ivAdBlockIcon.imageTintList = ColorStateList.valueOf(iconColor)
+            binding.tvAdBlockCount.setTextColor(countColor)
+            binding.tvAdBlockCount.text = formattedCount
+            binding.btnAdBlock.contentDescription =
+                getString(R.string.cd_adblock_panel_on, formattedCount)
         } else {
-            val bg = ContextCompat.getColor(this, R.color.pg_shield_off_bg)
-            val fg = ContextCompat.getColor(this, R.color.pg_shield_off_fg)
-            binding.cardToggleAdBlock.setCardBackgroundColor(bg)
-            binding.ivToggleAdBlockIcon.imageTintList = ColorStateList.valueOf(fg)
-            binding.tvToggleAdBlockLabel.setTextColor(fg)
-            binding.tvToggleAdBlockLabel.text = getString(R.string.btn_adblock_off_label)
-            binding.cardToggleAdBlock.contentDescription = getString(R.string.cd_toggle_adblock_off)
+            val muted = ContextCompat.getColor(this, R.color.pg_text_muted)
+            binding.ivAdBlockIcon.imageTintList = ColorStateList.valueOf(muted)
+            binding.tvAdBlockCount.setTextColor(muted)
+            binding.tvAdBlockCount.text = getString(R.string.adblock_off_short)
+            binding.btnAdBlock.contentDescription = getString(R.string.cd_adblock_panel_off)
         }
 
         // One-shot Toast
@@ -688,6 +680,7 @@ class MainActivity : AppCompatActivity() {
             text = log
             typeface = Typeface.MONOSPACE
             textSize = 11f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.pg_text_primary))
             setTextIsSelectable(true)
             setPadding(pad, pad / 2, pad, pad / 2)
         }

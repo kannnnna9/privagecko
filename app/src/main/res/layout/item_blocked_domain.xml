@@ -3,31 +3,42 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingHorizontal="4dp"
-    android:paddingVertical="8dp">
+    android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/tvBlockedDomainName"
-        android:layout_width="0dp"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:ellipsize="middle"
-        android:singleLine="true"
-        android:textAppearance="?attr/textAppearanceBodyMedium"
-        android:textColor="@color/pg_on_surface"
-        tools:text="doubleclick.net" />
+        android:gravity="center_vertical"
+        android:minHeight="40dp"
+        android:orientation="horizontal"
+        android:paddingVertical="8dp">
 
-    <TextView
-        android:id="@+id/tvBlockedDomainCount"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:fontFamily="monospace"
-        android:textAppearance="?attr/textAppearanceLabelLarge"
-        android:textColor="@color/pg_shield_active_fg"
-        android:textStyle="bold"
-        tools:text="12×" />
+        <TextView
+            android:id="@+id/tvBlockedDomainName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="middle"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:textColor="@color/pg_text_primary"
+            android:textSize="13sp"
+            tools:text="doubleclick.net" />
+
+        <TextView
+            android:id="@+id/tvBlockedDomainCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/pg_accent"
+            android:textSize="13sp"
+            tools:text="12×" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/pg_divider" />
 
 </LinearLayout>

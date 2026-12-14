@@ -4,16 +4,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer shield centered safely inside adaptive icon 66x66 safe zone -->
     <path
-        android:fillColor="#E6FFF4"
-        android:pathData="M54,24L32,33.5v16.7c0,14.9 9.4,28.8 22,33.3c12.6,-4.5 22,-18.4 22,-33.3V33.5L54,24z" />
-    <!-- Inner shield cutout -->
+        android:fillColor="#E6E6E6"
+        android:fillType="evenOdd"
+        android:pathData="M54,25L33,34v15.8c0,14.2 8.9,27.5 21,31.7c12.1,-4.2 21,-17.5 21,-31.7V34L54,25zM54,30.6L69.8,37.4v12.4c0,11.1 -6.7,21.5 -15.8,25.1c-9.1,-3.6 -15.8,-14.0 -15.8,-25.1V37.4L54,30.6z" />
     <path
-        android:fillColor="#0B4F3E"
-        android:pathData="M54,30.2L37.5,37.3v12.8c0,11.6 7,22.4 16.5,26.1c9.5,-3.7 16.5,-14.5 16.5,-26.1V37.3L54,30.2z" />
-    <!-- Privacy gecko eye / checkmark crest -->
-    <path
-        android:fillColor="#7CF2C6"
-        android:pathData="M51.1,61.8L41.8,52.5l3.8,-3.8l5.5,5.5l11.4,-11.4l3.8,3.8L51.1,61.8z" />
+        android:fillColor="#E0A43A"
+        android:pathData="M48,51h12v5H48z" />
 </vector>

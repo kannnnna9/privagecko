@@ -1,43 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="pg_primary">#0F6B54</color>
-    <color name="pg_on_primary">#FFFFFF</color>
-    <color name="pg_primary_container">#A8F2D6</color>
-    <color name="pg_on_primary_container">#002117</color>
-
-    <color name="pg_secondary">#4C6359</color>
-    <color name="pg_on_secondary">#FFFFFF</color>
-    <color name="pg_secondary_container">#CEE9DC</color>
-    <color name="pg_on_secondary_container">#092018</color>
-
-    <color name="pg_tertiary">#3E6375</color>
-    <color name="pg_on_tertiary">#FFFFFF</color>
-    <color name="pg_tertiary_container">#C2E8FD</color>
-    <color name="pg_on_tertiary_container">#001F2A</color>
-
-    <color name="pg_error">#BA1A1A</color>
-    <color name="pg_on_error">#FFFFFF</color>
-    <color name="pg_error_container">#FFDAD6</color>
-    <color name="pg_on_error_container">#410002</color>
-
-    <color name="pg_background">#F7FBF8</color>
-    <color name="pg_on_background">#181D1A</color>
-    <color name="pg_surface">#F7FBF8</color>
-    <color name="pg_on_surface">#181D1A</color>
-    <color name="pg_surface_variant">#DCE5DF</color>
-    <color name="pg_on_surface_variant">#404944</color>
-    <color name="pg_surface_container">#ECF2EE</color>
-    <color name="pg_surface_container_high">#E3EAE5</color>
-    <color name="pg_surface_container_highest">#D9E1DC</color>
-    <color name="pg_outline">#707974</color>
-    <color name="pg_outline_variant">#BFC9C3</color>
-
-    <color name="pg_shield_active_bg">#C8F0DF</color>
-    <color name="pg_shield_active_fg">#094F3D</color>
-    <color name="pg_shield_off_bg">#E0E5E2</color>
-    <color name="pg_shield_off_fg">#4A524E</color>
-    <color name="pg_reset_fg">#B3261E</color>
-    <color name="pg_reset_bg">#FCEAE8</color>
-    <color name="pg_secure_lock">#0F6B54</color>
-    <color name="pg_insecure_tint">#8C5A00</color>
+    <color name="pg_bg">#0B0B0C</color>
+    <color name="pg_surface">#141416</color>
+    <color name="pg_surface_elevated">#1C1C20</color>
+    <color name="pg_divider">#26262A</color>
+    <color name="pg_border_focus">#3A3A40</color>
+    <color name="pg_text_primary">#E6E6E6</color>
+    <color name="pg_text_secondary">#8A8A90</color>
+    <color name="pg_text_muted">#525258</color>
+    <color name="pg_accent">#E0A43A</color>
+    <color name="pg_on_accent">#0B0B0C</color>
+    <color name="pg_accent_muted">#33E0A43A</color>
 </resources>
