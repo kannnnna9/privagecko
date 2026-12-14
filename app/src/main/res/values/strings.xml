@@ -59,7 +59,11 @@
     <string name="chooser_download_title">Pilih aplikasi pengunduh eksternal</string>
     <string name="toast_no_downloader_app">Tidak ada aplikasi pengunduh eksternal terpasang (seperti 1DM+)</string>
 
-    <string name="toast_session_crash_recovered">Halaman direset demi stabilitas sesi privat</string>
+    <string name="toast_tab_killed_restored">Tab dimuat ulang (proses dihentikan sistem)</string>
+    <string name="toast_tab_killed_home">Tab berulang kali dihentikan sistem, kembali ke beranda</string>
+    <string name="toast_tab_crashed_reloaded">Proses tab crash, memuat ulang halaman</string>
+    <string name="toast_tab_crashed_home">Proses tab crash berulang, kembali ke beranda</string>
+    <string name="prompt_ok">OK</string>
 
     <!-- Local crash log (stored on-device only) -->
     <string name="crash_dialog_title">Aplikasi sempat crash</string>

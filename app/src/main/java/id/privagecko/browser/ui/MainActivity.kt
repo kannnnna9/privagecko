@@ -52,11 +52,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
+import org.mozilla.geckoview.GeckoSession
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var blockedDomainsAdapter: BlockedDomainsAdapter
+
+    private val promptDelegate by lazy { BrowserPromptDelegate(this) }
 
     private val viewModel: BrowserViewModel by viewModels {
         val app = application as PrivaGeckoApp
@@ -101,17 +104,22 @@ class MainActivity : AppCompatActivity() {
 
         viewModel.sessionDetachHandler = { session ->
             if (binding.geckoView.session === session) {
+                promptDelegate.dismissActivePrompt()
+                session.promptDelegate = null
                 binding.geckoView.releaseSession()
             }
         }
-        val session = viewModel.getOrCreatePrivateSession()
-        binding.geckoView.setSession(session)
+        val pendingToast = viewModel.executePendingRecoveryIfAny { attachSessionToView(it) }
+        if (binding.geckoView.session == null) {
+            attachSessionToView(viewModel.getOrCreatePrivateSession())
+        }
 
         setupRecyclerView()
         setupListeners()
         setupBackNavigation()
         observeViewModel()
         showPendingCrashLogIfAny()
+        pendingToast?.let { showRecoveryToast(it) }
     }
 
     override fun onStart() {
@@ -126,7 +134,9 @@ class MainActivity : AppCompatActivity() {
         activeDialog = null
         crashLogDialog?.dismiss()
         crashLogDialog = null
+        promptDelegate.dismissActivePrompt()
         viewModel.sessionDetachHandler = null
+        binding.geckoView.session?.promptDelegate = null
         binding.geckoView.releaseSession()
         if (isFinishing && !isChangingConfigurations) {
             viewModel.closeCurrentSession()
@@ -333,12 +343,16 @@ class MainActivity : AppCompatActivity() {
             BackOutcome.WEB_GO_BACK -> viewModel.currentSession?.goBack()
             BackOutcome.RETURN_HOME -> {
                 clearTransientInputs()
+                promptDelegate.dismissActivePrompt()
+                binding.geckoView.session?.promptDelegate = null
                 binding.geckoView.releaseSession()
                 val freshSession = viewModel.returnToHome()
-                binding.geckoView.setSession(freshSession)
+                attachSessionToView(freshSession)
             }
             BackOutcome.EXIT_APP -> {
                 cleanupDispatchedOnFinish = true
+                promptDelegate.dismissActivePrompt()
+                binding.geckoView.session?.promptDelegate = null
                 binding.geckoView.releaseSession()
                 viewModel.closeCurrentSession()
                 stopService(Intent(this, SessionCleanupService::class.java))
@@ -350,9 +364,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun performSessionReset() {
         clearTransientInputs()
+        promptDelegate.dismissActivePrompt()
+        binding.geckoView.session?.promptDelegate = null
         binding.geckoView.releaseSession()
         val freshSession = viewModel.resetSession()
-        binding.geckoView.setSession(freshSession)
+        attachSessionToView(freshSession)
     }
 
     private fun observeViewModel() {
@@ -372,6 +388,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun attachSessionToView(session: GeckoSession) {
+        session.promptDelegate = promptDelegate
+        if (binding.geckoView.session !== session) {
+            binding.geckoView.session?.promptDelegate = null
+            binding.geckoView.releaseSession()
+            binding.geckoView.setSession(session)
+        }
+    }
+
     private fun handleUiEvent(event: BrowserUiEvent) {
         when (event) {
             is BrowserUiEvent.ShowExternalLinkDialog -> {
@@ -380,16 +405,27 @@ class MainActivity : AppCompatActivity() {
             is BrowserUiEvent.ShowDownloadHandoffDialog -> {
                 showDownloadHandoffDialog(event.request)
             }
-            is BrowserUiEvent.AttachRecoveredSession -> {
+            is BrowserUiEvent.AttachSession -> {
                 if (viewModel.isCurrentActiveSession(event.session)) {
-                    if (binding.geckoView.session !== event.session) {
-                        binding.geckoView.releaseSession()
-                        binding.geckoView.setSession(event.session)
-                    }
-                    showToast(getString(R.string.toast_session_crash_recovered))
+                    attachSessionToView(event.session)
+                }
+            }
+            is BrowserUiEvent.RecoverInterruptedSession -> {
+                viewModel.executePendingRecoveryIfAny { attachSessionToView(it) }?.let { kind ->
+                    showRecoveryToast(kind)
                 }
             }
         }
+    }
+
+    private fun showRecoveryToast(kind: RecoveryToastKind) {
+        val resId = when (kind) {
+            RecoveryToastKind.KILLED_RESTORED -> R.string.toast_tab_killed_restored
+            RecoveryToastKind.KILLED_HOME -> R.string.toast_tab_killed_home
+            RecoveryToastKind.CRASHED_RELOADED -> R.string.toast_tab_crashed_reloaded
+            RecoveryToastKind.CRASHED_HOME -> R.string.toast_tab_crashed_home
+        }
+        showToast(getString(resId))
     }
 
     private fun renderState(state: BrowserUiState) {

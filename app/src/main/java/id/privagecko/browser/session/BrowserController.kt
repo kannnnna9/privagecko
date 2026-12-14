@@ -219,6 +219,22 @@ class BrowserController(initialFilterMetadata: FilterMetadata) {
         }
     }
 
+    fun onSessionRecovering() {
+        synchronized(lock) {
+            val current = _state.value
+            if (current.screenMode != ScreenMode.BROWSING) return
+            statsTracker.reset()
+            val snapshot = statsTracker.snapshot()
+            _state.value = current.copy(
+                screenMode = ScreenMode.BROWSING,
+                isLoading = true,
+                progress = 0,
+                blockedCount = snapshot.blockedCount,
+                topBlockedDomains = snapshot.topDomains
+            )
+        }
+    }
+
     fun consumeToast(): String? {
         synchronized(lock) {
             val current = _state.value

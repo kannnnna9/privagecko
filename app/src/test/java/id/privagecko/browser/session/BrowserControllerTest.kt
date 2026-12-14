@@ -200,4 +200,33 @@ class BrowserControllerTest {
         assertFalse(controller.state.value.isLoading)
         assertEquals(0, controller.state.value.progress)
     }
+
+    @Test
+    fun onSessionRecoveringPreservesBrowsingUrlAndResetsStatsWhileNoOpOnHome() {
+        val controller = BrowserController(bundledMetadata())
+
+        // No-op when on HOME
+        controller.onSessionRecovering()
+        assertEquals(ScreenMode.HOME, controller.state.value.screenMode)
+        assertFalse(controller.state.value.isLoading)
+        assertEquals("", controller.state.value.currentUrl)
+
+        // Preserves URL/host in BROWSING, resets blocked stats, sets isLoading=true and progress=0
+        controller.onSubmitInput("https://accounts.google.com/signup")
+        controller.onPageStart("https://accounts.google.com/signup")
+        controller.onProgress(80)
+        controller.onPageStop(success = true)
+        controller.onStatsUpdate(StatsUpdate(4, listOf(DomainCount("ads.example", 4))))
+
+        controller.onSessionRecovering()
+
+        val recovering = controller.state.value
+        assertEquals(ScreenMode.BROWSING, recovering.screenMode)
+        assertEquals("https://accounts.google.com/signup", recovering.currentUrl)
+        assertEquals("accounts.google.com", recovering.displayHost)
+        assertTrue(recovering.isLoading)
+        assertEquals(0, recovering.progress)
+        assertEquals(0, recovering.blockedCount)
+        assertEquals(emptyList<DomainCount>(), recovering.topBlockedDomains)
+    }
 }

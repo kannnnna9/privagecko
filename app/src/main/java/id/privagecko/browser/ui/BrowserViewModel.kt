@@ -17,7 +17,10 @@ import id.privagecko.browser.navigation.LoadAction
 import id.privagecko.browser.navigation.NavigationPolicy
 import id.privagecko.browser.session.BrowserController
 import id.privagecko.browser.session.GeckoRuntimeProvider
+import id.privagecko.browser.session.RecoveryDecision
 import id.privagecko.browser.session.ScreenMode
+import id.privagecko.browser.session.SessionInterruptionKind
+import id.privagecko.browser.session.SessionRecoveryPolicy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -29,10 +32,18 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebResponse
 
+enum class RecoveryToastKind {
+    KILLED_RESTORED,
+    KILLED_HOME,
+    CRASHED_RELOADED,
+    CRASHED_HOME
+}
+
 sealed class BrowserUiEvent {
     data class ShowExternalLinkDialog(val uri: String) : BrowserUiEvent()
     data class ShowDownloadHandoffDialog(val request: DownloadRequest) : BrowserUiEvent()
-    data class AttachRecoveredSession(val session: GeckoSession) : BrowserUiEvent()
+    data class AttachSession(val session: GeckoSession) : BrowserUiEvent()
+    data object RecoverInterruptedSession : BrowserUiEvent()
 }
 
 class BrowserViewModel(
@@ -40,10 +51,18 @@ class BrowserViewModel(
     initialMetadata: FilterMetadata
 ) : ViewModel() {
 
+    private data class PendingRecovery(
+        val kind: SessionInterruptionKind,
+        val wasBrowsing: Boolean,
+        val url: String,
+        val sessionState: GeckoSession.SessionState?
+    )
+
     private val appContext = app.applicationContext
     private val filterStore: FilterStore = app.getFilterStore()
     private val bridge: AdBlockExtensionBridge = app.getAdBlockBridge()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val recoveryPolicy = SessionRecoveryPolicy()
 
     val controller: BrowserController = BrowserController(initialMetadata)
 
@@ -56,6 +75,8 @@ class BrowserViewModel(
     private var sessionCanGoBack = false
     private var sessionCanGoForward = false
     private var filterUpdateJob: Job? = null
+    private var lastSessionState: GeckoSession.SessionState? = null
+    private var pendingRecovery: PendingRecovery? = null
 
     private val progressDelegate = object : GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
@@ -82,6 +103,16 @@ class BrowserViewModel(
         ) {
             if (session !== currentSession) return
             controller.onSecurityChange(securityInfo.isSecure)
+        }
+
+        override fun onSessionStateChange(
+            session: GeckoSession,
+            sessionState: GeckoSession.SessionState
+        ) {
+            if (session !== currentSession) return
+            if (controller.state.value.screenMode == ScreenMode.BROWSING) {
+                lastSessionState = sessionState
+            }
         }
     }
 
@@ -218,11 +249,11 @@ class BrowserViewModel(
         }
 
         override fun onCrash(session: GeckoSession) {
-            handleSessionInterruption(session)
+            handleSessionInterruption(session, SessionInterruptionKind.CRASHED)
         }
 
         override fun onKill(session: GeckoSession) {
-            handleSessionInterruption(session)
+            handleSessionInterruption(session, SessionInterruptionKind.KILLED)
         }
     }
 
@@ -269,6 +300,7 @@ class BrowserViewModel(
             existing.navigationDelegate = null
             existing.permissionDelegate = null
             existing.contentDelegate = null
+            existing.promptDelegate = null
             if (existing.isOpen) {
                 existing.close()
             }
@@ -281,12 +313,15 @@ class BrowserViewModel(
 
     fun submitNavigation(rawInput: String) {
         val resolvedUrl = controller.onSubmitInput(rawInput) ?: return
+        pendingRecovery = null
+        lastSessionState = null
+        recoveryPolicy.reset()
         val previous = currentSession
         val session = getOrCreatePrivateSession()
         if (session !== previous) {
-            // The previous session was closed (e.g. content crash not yet handled); make sure
-            // the host attaches the replacement instead of keeping the closed one.
-            _uiEvents.trySend(BrowserUiEvent.AttachRecoveredSession(session))
+            // The previous session was closed (e.g. interruption pending); make sure the host
+            // attaches the replacement instead of keeping a closed session.
+            _uiEvents.trySend(BrowserUiEvent.AttachSession(session))
         }
         bridge.resetStats()
         session.loadUri(resolvedUrl)
@@ -301,6 +336,9 @@ class BrowserViewModel(
     }
 
     fun resetSession(): GeckoSession {
+        pendingRecovery = null
+        lastSessionState = null
+        recoveryPolicy.reset()
         val fresh = replaceWithFreshPrivateSession()
         GeckoRuntimeProvider.clearAllEphemeralData(appContext)
         bridge.resetStats()
@@ -309,6 +347,9 @@ class BrowserViewModel(
     }
 
     fun returnToHome(): GeckoSession {
+        pendingRecovery = null
+        lastSessionState = null
+        recoveryPolicy.reset()
         bridge.resetStats()
         return replaceWithFreshPrivateSession()
     }
@@ -339,6 +380,60 @@ class BrowserViewModel(
         }
     }
 
+    /**
+     * Executes any deferred session recovery once the hosting Activity is active in the
+     * foreground, returning the kind of user-facing recovery toast to display (or null when
+     * nothing was pending or recovery was silent on HOME).
+     */
+    fun executePendingRecoveryIfAny(onAttachSession: (GeckoSession) -> Unit): RecoveryToastKind? {
+        val pending = pendingRecovery ?: return null
+        pendingRecovery = null
+        if (!pending.wasBrowsing) {
+            lastSessionState = null
+            val fresh = replaceWithFreshPrivateSession()
+            onAttachSession(fresh)
+            return null
+        }
+
+        val decision = recoveryPolicy.decide(
+            kind = pending.kind,
+            hasRecoverablePage = pending.url.isNotBlank(),
+            nowMillis = System.currentTimeMillis()
+        )
+        return when (decision) {
+            is RecoveryDecision.RestoreOrReload -> {
+                val fresh = replaceWithFreshPrivateSession()
+                bridge.resetStats()
+                controller.onSessionRecovering()
+                onAttachSession(fresh)
+                val savedState = pending.sessionState
+                if (decision.preferStateRestore && savedState != null && savedState.isNotEmpty()) {
+                    fresh.restoreState(savedState)
+                } else {
+                    fresh.loadUri(pending.url)
+                }
+                if (pending.kind == SessionInterruptionKind.KILLED) {
+                    RecoveryToastKind.KILLED_RESTORED
+                } else {
+                    RecoveryToastKind.CRASHED_RELOADED
+                }
+            }
+            RecoveryDecision.FallbackToHome -> {
+                lastSessionState = null
+                val fresh = replaceWithFreshPrivateSession()
+                bridge.resetStats()
+                controller.onResetSession()
+                controller.consumeToast()
+                onAttachSession(fresh)
+                if (pending.kind == SessionInterruptionKind.KILLED) {
+                    RecoveryToastKind.KILLED_HOME
+                } else {
+                    RecoveryToastKind.CRASHED_HOME
+                }
+            }
+        }
+    }
+
     private fun createAndOpenPrivateSession(): GeckoSession {
         sessionCanGoBack = false
         sessionCanGoForward = false
@@ -354,11 +449,15 @@ class BrowserViewModel(
         }
         val runtime = GeckoRuntimeProvider.getOrCreate(appContext)
         session.open(runtime)
+        session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
         currentSession = session
         return session
     }
 
-    private fun handleSessionInterruption(crashedSession: GeckoSession) {
+    private fun handleSessionInterruption(
+        crashedSession: GeckoSession,
+        kind: SessionInterruptionKind
+    ) {
         mainHandler.post {
             // GeckoView throws "Trying to display a view with invalid session" if it still
             // holds a closed session when (re)attached, so the host must release the crashed
@@ -366,15 +465,26 @@ class BrowserViewModel(
             // Always offered to the host (it checks identity), even if already superseded.
             sessionDetachHandler?.invoke(crashedSession)
             if (currentSession !== crashedSession) return@post
-            val fresh = replaceWithFreshPrivateSession()
-            bridge.resetStats()
-            controller.onResetSession()
-            controller.consumeToast()
-            _uiEvents.trySend(BrowserUiEvent.AttachRecoveredSession(fresh))
+
+            val snapshotState = controller.state.value
+            val savedState = lastSessionState
+            // Do not respawn a :tab child process while the app may be backgrounded; defer until
+            // the foreground Activity collects RecoverInterruptedSession or recreates.
+            closeCurrentSession()
+            pendingRecovery = PendingRecovery(
+                kind = kind,
+                wasBrowsing = snapshotState.screenMode == ScreenMode.BROWSING,
+                url = snapshotState.currentUrl,
+                sessionState = savedState
+            )
+            _uiEvents.trySend(BrowserUiEvent.RecoverInterruptedSession)
         }
     }
 
     override fun onCleared() {
+        pendingRecovery = null
+        lastSessionState = null
+        recoveryPolicy.reset()
         sessionDetachHandler = null
         bridge.setStatsListener(null)
         mainHandler.removeCallbacksAndMessages(null)
