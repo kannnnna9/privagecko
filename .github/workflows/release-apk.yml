@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.2.0)"
+        description: "Release tag name (e.g. v0.2.1)"
         required: true
-        default: "v0.2.0"
+        default: "v0.2.1"
 
 permissions:
   contents: write
@@ -134,7 +134,7 @@ jobs:
             TAG_NAME="${GITHUB_REF_NAME}"
           else
             TAG_NAME="${{ inputs.tag }}"
-            TAG_NAME="${TAG_NAME:-v0.2.0}"
+            TAG_NAME="${TAG_NAME:-v0.2.1}"
           fi
 
           APK_NAME="PrivaGecko-${TAG_NAME}-arm64-v8a.apk"
@@ -166,9 +166,10 @@ jobs:
           Browser Android ringan, single-tab, permanen incognito (*ephemeral*) berbasis **Mozilla GeckoView** (\`arm64-v8a\`) dengan **Hybrid AdBlock** bawaan (**AdGuard DNS Filter + ABPindo**).
 
           ### Perubahan di ${RELEASE_TAG}
-          - **Perbaikan Stabilitas / Force-Close**: Guard inisialisasi \`GeckoRuntime\` agar hanya berjalan di proses utama (mencegah proses child GeckoView seperti \`:tab_*\` / \`:isolatedTab_*\` / \`:gpu_*\` memicu pembuatan runtime induk di \`Application.onCreate\`), akses \`WebExtension.metaData\` dibuat null-safe, serta \`GeckoView.releaseSession()\` dijalankan sebelum menutup sesi saat pemulihan crash.
-          - **Log Crash Lokal Sementara**: Exception tidak tertangani di proses utama disimpan secara lokal di perangkat (tanpa jaringan, URL disanitasi menjadi \`<url>\`), ditampilkan sekali pada peluncuran berikutnya dengan tombol **Salin**, lalu langsung dihapus.
-          - **Redesign UI Dark Utilitarian**: Tema gelap permanen (\`#0B0B0C\` / \`#141416\`) dengan satu warna aksen amber (\`#E0A43A\`), tipografi monospace untuk URL dan angka, garis pemisah tipis 1dp tanpa kartu/chip/badge, address bar di atas, navigasi bawah berbasis ikon, serta ikon launcher gelap & monochrome yang diperbaiki.
+          - **Pemulihan Tab In-RAM (`onKill` / `onCrash`)**: Saat proses tab dihentikan sistem (misal ketika berpindah sebentar ke WhatsApp/SMS untuk cek OTP) atau mengalami crash pertama, PrivaGecko kini memulihkan \`SessionState\` di RAM atau memuat ulang halaman terakhir begitu aplikasi kembali ke *foreground*, tanpa langsung me-reset halaman ke beranda dan tanpa memicu loop respawn di background.
+          - **Prioritas Proses Tab Tinggi (`PRIORITY_HIGH`)**: Setiap sesi tab kini diberi petunjuk prioritas tinggi (\`GeckoSession.PRIORITY_HIGH\`) untuk mengurangi penghentian proses tab oleh penghemat RAM/baterai Android saat perpindahan aplikasi cepat.
+          - **Notifikasi Terpisah & Pelindung Crash-Loop**: Membedakan toast antara proses dihentikan sistem (\`onKill\`) dan crash proses tab (\`onCrash\`), serta membatasi pemulihan berulang agar tetap kembali aman ke beranda bila terjadi loop.
+          - **Dukungan Dialog Form (`PromptDelegate`)**: Menambahkan dukungan dialog HTML \`<select>\` (pilihan tunggal/ganda seperti tanggal lahir/gender), \`alert\`, dan \`confirm\` tanpa menyimpan data form ke disk.
 
           ### Fitur Utama
           - **Permanen Private / Ephemeral**: Setiap sesi menggunakan \`usePrivateMode(true)\`, \`AntiTracking.STRICT\`, isolasi cookie lintas-situs (\`ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS\`), \`SafeBrowsing.DEFAULT\`, \`FLAG_SECURE\`, \`flagNoPersonalizedLearning\`, serta pembersihan \`ClearFlags.ALL\` saat cold-start, tombol Reset, dan saat aplikasi ditutup/swipe dari Recents.
