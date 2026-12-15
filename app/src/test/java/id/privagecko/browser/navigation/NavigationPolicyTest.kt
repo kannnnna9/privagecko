@@ -127,4 +127,83 @@ class NavigationPolicyTest {
         assertEquals(LoadAction.Block, NavigationPolicy.evaluate("http://"))
         assertEquals(LoadAction.Block, NavigationPolicy.evaluate("https:///etc/passwd"))
     }
+
+    @Test
+    fun confirmsSafeExternalIntentWithPackageAndReconstructsWebFallback() {
+        val googleVerifyIntent =
+            "intent://accounts.google.com/devicephoneverification/begin?hl=id&flow=browser&plt=abc&dsh=S1:2" +
+                "#Intent;package=com.google.android.gms;action=android.intent.action.VIEW;" +
+                "component=com.google.android.gms/.auth.aang.impl.deeplink.DeepLinkActivity;scheme=https;end;"
+        val normalizedExpected = googleVerifyIntent.removeSuffix(";")
+
+        assertEquals(
+            LoadAction.ConfirmExternalIntent(
+                intentUri = normalizedExpected,
+                targetPackage = "com.google.android.gms",
+                webFallbackUrl = "https://accounts.google.com/devicephoneverification/begin?hl=id&flow=browser&plt=abc&dsh=S1:2"
+            ),
+            NavigationPolicy.evaluate(googleVerifyIntent)
+        )
+
+        val whatsappIntent = "intent://send?phone=62812#Intent;package=com.whatsapp;scheme=whatsapp;end"
+        assertEquals(
+            LoadAction.ConfirmExternalIntent(
+                intentUri = whatsappIntent,
+                targetPackage = "com.whatsapp",
+                webFallbackUrl = null
+            ),
+            NavigationPolicy.evaluate(whatsappIntent)
+        )
+    }
+
+    @Test
+    fun loadsHttpsIntentWithoutPackageDirectlyAsFallbackAndBlocksDangerousIntents() {
+        assertEquals(
+            LoadAction.LoadFallbackInSession("https://example.com/path?a=1"),
+            NavigationPolicy.evaluate("intent://example.com/path?a=1#Intent;scheme=https;end")
+        )
+
+        // Unsafe explicit browser_fallback_url must still block even when package & scheme=https exist
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate(
+                "intent://example.com/path#Intent;package=com.example.app;scheme=https;S.browser_fallback_url=javascript%3Aalert(1);end"
+            )
+        )
+        // Disallowed actions
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate(
+                "intent://example.com#Intent;package=com.example.app;action=android.intent.action.DELETE;scheme=https;end"
+            )
+        )
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate(
+                "intent://12345#Intent;package=com.example.dialer;action=android.intent.action.CALL;scheme=tel;end"
+            )
+        )
+        // Dangerous schemes
+        for (scheme in listOf("file", "content", "javascript", "data", "blob", "about", "intent", "android-app", "chrome", "resource", "moz-extension")) {
+            assertEquals(
+                "Expected Block for scheme=$scheme",
+                LoadAction.Block,
+                NavigationPolicy.evaluate("intent://host/path#Intent;package=com.example.app;scheme=$scheme;end")
+            )
+        }
+        // Invalid package names
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate("intent://example.com#Intent;package=invalidpkg;scheme=https;end")
+        )
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate("intent://example.com#Intent;package=com.bad/name;scheme=https;end")
+        )
+        // Invalid authority for scheme=https
+        assertEquals(
+            LoadAction.Block,
+            NavigationPolicy.evaluate("intent:///etc/passwd#Intent;package=com.example.app;scheme=https;end")
+        )
+    }
 }

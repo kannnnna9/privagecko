@@ -51,6 +51,12 @@
     <string name="dialog_open_action">Buka</string>
     <string name="dialog_cancel_action">Batal</string>
     <string name="toast_no_external_app">Tidak ada aplikasi yang dapat membuka tautan ini</string>
+    <string name="dialog_external_intent_title">Buka di aplikasi eksternal?</string>
+    <string name="dialog_external_intent_message_with_pkg">Halaman ini meminta membuka aplikasi luar (%1$s) di luar sesi privat PrivaGecko.</string>
+    <string name="dialog_external_intent_message_generic">Halaman ini meminta membuka aplikasi luar di luar sesi privat PrivaGecko.</string>
+    <string name="dialog_open_in_app_action">Buka di Aplikasi</string>
+    <string name="dialog_open_in_browser_action">Buka di Browser</string>
+    <string name="toast_external_app_fallback_browser">Aplikasi tujuan tidak tersedia, membuka di browser</string>
 
     <string name="dialog_download_title">Unduhan Dialihkan</string>
     <string name="dialog_download_message">PrivaGecko tidak mengunduh atau menyimpan file di dalam aplikasi.\n\nFile: %1$s\nTipe: %2$s\nURL: %3$s\n\nMembuka tautan ini akan meneruskannya ke pengunduh eksternal di luar sesi privat PrivaGecko.</string>

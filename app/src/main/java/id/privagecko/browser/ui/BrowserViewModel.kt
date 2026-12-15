@@ -41,6 +41,11 @@ enum class RecoveryToastKind {
 
 sealed class BrowserUiEvent {
     data class ShowExternalLinkDialog(val uri: String) : BrowserUiEvent()
+    data class ShowExternalIntentDialog(
+        val intentUri: String,
+        val targetPackage: String?,
+        val webFallbackUrl: String?
+    ) : BrowserUiEvent()
     data class ShowDownloadHandoffDialog(val request: DownloadRequest) : BrowserUiEvent()
     data class AttachSession(val session: GeckoSession) : BrowserUiEvent()
     data object RecoverInterruptedSession : BrowserUiEvent()
@@ -162,6 +167,16 @@ class BrowserViewModel(
                     _uiEvents.trySend(BrowserUiEvent.ShowExternalLinkDialog(action.uri))
                     GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
+                is LoadAction.ConfirmExternalIntent -> {
+                    _uiEvents.trySend(
+                        BrowserUiEvent.ShowExternalIntentDialog(
+                            intentUri = action.intentUri,
+                            targetPackage = action.targetPackage,
+                            webFallbackUrl = action.webFallbackUrl
+                        )
+                    )
+                    GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
                 is LoadAction.Block -> GeckoResult.fromValue(AllowOrDeny.DENY)
             }
         }
@@ -192,6 +207,15 @@ class BrowserViewModel(
                 }
                 is LoadAction.ConfirmExternalApp -> {
                     _uiEvents.trySend(BrowserUiEvent.ShowExternalLinkDialog(action.uri))
+                }
+                is LoadAction.ConfirmExternalIntent -> {
+                    _uiEvents.trySend(
+                        BrowserUiEvent.ShowExternalIntentDialog(
+                            intentUri = action.intentUri,
+                            targetPackage = action.targetPackage,
+                            webFallbackUrl = action.webFallbackUrl
+                        )
+                    )
                 }
                 is LoadAction.Block -> Unit
             }
@@ -325,6 +349,12 @@ class BrowserViewModel(
         }
         bridge.resetStats()
         session.loadUri(resolvedUrl)
+    }
+
+    fun loadInCurrentSession(url: String) {
+        if (NavigationPolicy.evaluate(url) != LoadAction.AllowInSession) return
+        val session = currentSession?.takeIf { it.isOpen } ?: return
+        session.loadUri(url)
     }
 
     fun toggleAdBlockAndReload() {

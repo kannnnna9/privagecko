@@ -9,14 +9,39 @@ sealed class LoadAction {
     data object AllowInSession : LoadAction()
     data class LoadFallbackInSession(val url: String) : LoadAction()
     data class ConfirmExternalApp(val uri: String) : LoadAction()
+    data class ConfirmExternalIntent(
+        val intentUri: String,
+        val targetPackage: String?,
+        val webFallbackUrl: String?
+    ) : LoadAction()
     data object Block : LoadAction()
 }
 
 object NavigationPolicy {
     private const val INTENT_PREFIX = "intent:"
+    private const val INTENT_AUTHORITY_PREFIX = "intent://"
     private const val INTENT_FRAGMENT_MARKER = "#Intent;"
     private const val FALLBACK_PARAM_PREFIX = "S.browser_fallback_url="
     private const val ALT_FALLBACK_PARAM_PREFIX = "browser_fallback_url="
+    private const val SCHEME_PARAM_PREFIX = "scheme="
+    private const val PACKAGE_PARAM_PREFIX = "package="
+    private const val ACTION_PARAM_PREFIX = "action="
+    private const val ALLOWED_INTENT_ACTION = "android.intent.action.VIEW"
+
+    private val DANGEROUS_INTENT_SCHEMES = setOf(
+        "javascript",
+        "file",
+        "data",
+        "content",
+        "blob",
+        "about",
+        "intent",
+        "android-app",
+        "chrome",
+        "resource",
+        "moz-extension"
+    )
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 
     fun evaluate(uri: String): LoadAction {
         val trimmed = uri.trim()
@@ -45,14 +70,7 @@ object NavigationPolicy {
                     LoadAction.Block
                 }
             }
-            "intent" -> {
-                val fallback = extractSafeIntentFallback(trimmed)
-                if (fallback != null) {
-                    LoadAction.LoadFallbackInSession(fallback)
-                } else {
-                    LoadAction.Block
-                }
-            }
+            "intent" -> evaluateIntentUri(trimmed)
             "tel", "mailto" -> {
                 val remainder = trimmed.substring(colonIdx + 1).trim()
                 if (remainder.isEmpty()) {
@@ -63,6 +81,95 @@ object NavigationPolicy {
             }
             else -> LoadAction.Block
         }
+    }
+
+    private fun evaluateIntentUri(trimmed: String): LoadAction {
+        val markerIdx = trimmed.indexOf(INTENT_FRAGMENT_MARKER)
+        if (markerIdx < 0) return LoadAction.Block
+
+        val paramsSection = trimmed.substring(markerIdx + INTENT_FRAGMENT_MARKER.length)
+        var hasExplicitFallback = false
+        var schemeParam: String? = null
+        var packageParam: String? = null
+        var actionParam: String? = null
+
+        for (token in paramsSection.split(';')) {
+            if (token == "end") break
+            when {
+                token.startsWith(FALLBACK_PARAM_PREFIX) || token.startsWith(ALT_FALLBACK_PARAM_PREFIX) -> {
+                    hasExplicitFallback = true
+                }
+                token.startsWith(SCHEME_PARAM_PREFIX) -> {
+                    schemeParam = token.substring(SCHEME_PARAM_PREFIX.length)
+                }
+                token.startsWith(PACKAGE_PARAM_PREFIX) -> {
+                    packageParam = token.substring(PACKAGE_PARAM_PREFIX.length)
+                }
+                token.startsWith(ACTION_PARAM_PREFIX) -> {
+                    actionParam = token.substring(ACTION_PARAM_PREFIX.length)
+                }
+            }
+        }
+
+        if (hasExplicitFallback) {
+            val fallback = extractSafeIntentFallback(trimmed)
+            return if (fallback != null) {
+                LoadAction.LoadFallbackInSession(fallback)
+            } else {
+                LoadAction.Block
+            }
+        }
+
+        if (actionParam != null && actionParam != ALLOWED_INTENT_ACTION) {
+            return LoadAction.Block
+        }
+
+        val rawScheme = schemeParam ?: return LoadAction.Block
+        if (!isValidScheme(rawScheme)) {
+            return LoadAction.Block
+        }
+        val schemeLower = rawScheme.lowercase(Locale.ROOT)
+        if (schemeLower in DANGEROUS_INTENT_SCHEMES) {
+            return LoadAction.Block
+        }
+
+        if (packageParam != null && !PACKAGE_NAME_REGEX.matches(packageParam)) {
+            return LoadAction.Block
+        }
+
+        val webFallbackUrl = if (schemeLower == "http" || schemeLower == "https") {
+            if (!trimmed.regionMatches(0, INTENT_AUTHORITY_PREFIX, 0, INTENT_AUTHORITY_PREFIX.length, ignoreCase = true)) {
+                return LoadAction.Block
+            }
+            val candidate = "$schemeLower://${trimmed.substring(INTENT_AUTHORITY_PREFIX.length, markerIdx)}"
+            if (!isValidHttpUrl(candidate)) {
+                return LoadAction.Block
+            }
+            candidate
+        } else {
+            null
+        }
+
+        return when {
+            packageParam != null -> LoadAction.ConfirmExternalIntent(
+                intentUri = normalizeIntentUriTail(trimmed, markerIdx),
+                targetPackage = packageParam,
+                webFallbackUrl = webFallbackUrl
+            )
+            webFallbackUrl != null -> LoadAction.LoadFallbackInSession(webFallbackUrl)
+            else -> LoadAction.Block
+        }
+    }
+
+    private fun normalizeIntentUriTail(trimmed: String, markerIdx: Int): String {
+        val endIdx = trimmed.indexOf(";end", startIndex = markerIdx)
+        if (endIdx >= 0) {
+            val afterEnd = trimmed.substring(endIdx + 4)
+            if (afterEnd.isNotEmpty() && afterEnd.all { it == ';' }) {
+                return trimmed.substring(0, endIdx + 4)
+            }
+        }
+        return trimmed
     }
 
     fun extractSafeIntentFallback(intentUri: String): String? {

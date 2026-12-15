@@ -46,6 +46,7 @@ import id.privagecko.browser.session.BrowserUiState
 import id.privagecko.browser.session.GeckoRuntimeProvider
 import id.privagecko.browser.session.ScreenMode
 import id.privagecko.browser.session.SessionCleanupService
+import java.net.URISyntaxException
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -402,6 +403,13 @@ class MainActivity : AppCompatActivity() {
             is BrowserUiEvent.ShowExternalLinkDialog -> {
                 showExternalLinkConfirmation(event.uri)
             }
+            is BrowserUiEvent.ShowExternalIntentDialog -> {
+                showExternalIntentConfirmation(
+                    intentUri = event.intentUri,
+                    targetPackage = event.targetPackage,
+                    webFallbackUrl = event.webFallbackUrl
+                )
+            }
             is BrowserUiEvent.ShowDownloadHandoffDialog -> {
                 showDownloadHandoffDialog(event.request)
             }
@@ -663,6 +671,83 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showExternalIntentConfirmation(
+        intentUri: String,
+        targetPackage: String?,
+        webFallbackUrl: String?
+    ) {
+        if (isFinishing || isDestroyed) return
+        activeDialog?.dismiss()
+        val message = if (!targetPackage.isNullOrBlank()) {
+            getString(R.string.dialog_external_intent_message_with_pkg, targetPackage)
+        } else {
+            getString(R.string.dialog_external_intent_message_generic)
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.dialog_external_intent_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.dialog_cancel_action, null)
+            .setPositiveButton(R.string.dialog_open_in_app_action) { _, _ ->
+                launchHardenedExternalIntent(intentUri, webFallbackUrl)
+            }
+            .setOnDismissListener { activeDialog = null }
+
+        if (!webFallbackUrl.isNullOrBlank()) {
+            builder.setNeutralButton(R.string.dialog_open_in_browser_action) { _, _ ->
+                viewModel.loadInCurrentSession(webFallbackUrl)
+            }
+        }
+        activeDialog = builder.show()
+    }
+
+    private fun launchHardenedExternalIntent(intentUri: String, webFallbackUrl: String?) {
+        val fallbackToBrowser = {
+            if (!webFallbackUrl.isNullOrBlank()) {
+                showToast(getString(R.string.toast_external_app_fallback_browser))
+                viewModel.loadInCurrentSession(webFallbackUrl)
+            } else {
+                showToast(getString(R.string.toast_no_external_app))
+            }
+        }
+
+        val parsed = try {
+            Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME)
+        } catch (_: URISyntaxException) {
+            fallbackToBrowser()
+            return
+        }
+
+        val action = parsed.action
+        if (action != null && action != Intent.ACTION_VIEW) {
+            fallbackToBrowser()
+            return
+        }
+        val scheme = parsed.data?.scheme?.lowercase(Locale.ROOT)
+        if (scheme != null && scheme in BLOCKED_EXTERNAL_SCHEMES) {
+            fallbackToBrowser()
+            return
+        }
+
+        parsed.action = Intent.ACTION_VIEW
+        parsed.addCategory(Intent.CATEGORY_BROWSABLE)
+        parsed.component = null
+        parsed.selector = null
+        parsed.flags = parsed.flags and (
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            ).inv()
+
+        try {
+            startActivity(parsed)
+        } catch (_: ActivityNotFoundException) {
+            fallbackToBrowser()
+        } catch (_: SecurityException) {
+            fallbackToBrowser()
+        }
+    }
+
     private fun showDownloadHandoffDialog(request: DownloadRequest) {
         if (isFinishing || isDestroyed) return
         val url = request.url
@@ -776,5 +861,18 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val BUNDLED_META_ASSET = "adblock_ext/filter_meta.json"
+        private val BLOCKED_EXTERNAL_SCHEMES = setOf(
+            "file",
+            "content",
+            "javascript",
+            "data",
+            "intent",
+            "android-app",
+            "blob",
+            "about",
+            "chrome",
+            "resource",
+            "moz-extension"
+        )
     }
 }
