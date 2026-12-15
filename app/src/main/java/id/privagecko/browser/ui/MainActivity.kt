@@ -130,6 +130,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onHostForegrounded()
+    }
+
+    override fun onPause() {
+        viewModel.onHostBackgrounding()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
@@ -140,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         binding.geckoView.session?.promptDelegate = null
         binding.geckoView.releaseSession()
         if (isFinishing && !isChangingConfigurations) {
-            viewModel.closeCurrentSession()
+            viewModel.closeAllSessions()
             if (!cleanupDispatchedOnFinish) {
                 cleanupDispatchedOnFinish = true
                 stopService(Intent(this, SessionCleanupService::class.java))
@@ -355,7 +365,7 @@ class MainActivity : AppCompatActivity() {
                 promptDelegate.dismissActivePrompt()
                 binding.geckoView.session?.promptDelegate = null
                 binding.geckoView.releaseSession()
-                viewModel.closeCurrentSession()
+                viewModel.closeAllSessions()
                 stopService(Intent(this, SessionCleanupService::class.java))
                 GeckoRuntimeProvider.clearAllEphemeralData(applicationContext)
                 finish()
@@ -660,6 +670,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.dialog_cancel_action, null)
             .setPositiveButton(R.string.dialog_open_action) { _, _ ->
                 try {
+                    viewModel.onHostBackgrounding()
                     startActivity(Intent(Intent.ACTION_VIEW, uri.toUri().normalizeScheme()))
                 } catch (_: ActivityNotFoundException) {
                     showToast(getString(R.string.toast_no_external_app))
@@ -740,6 +751,7 @@ class MainActivity : AppCompatActivity() {
             ).inv()
 
         try {
+            viewModel.onHostBackgrounding()
             startActivity(parsed)
         } catch (_: ActivityNotFoundException) {
             fallbackToBrowser()

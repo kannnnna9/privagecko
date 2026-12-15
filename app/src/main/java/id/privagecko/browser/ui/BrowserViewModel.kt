@@ -17,6 +17,7 @@ import id.privagecko.browser.navigation.LoadAction
 import id.privagecko.browser.navigation.NavigationPolicy
 import id.privagecko.browser.session.BrowserController
 import id.privagecko.browser.session.GeckoRuntimeProvider
+import id.privagecko.browser.session.PrivateContextAnchorCoordinator
 import id.privagecko.browser.session.RecoveryDecision
 import id.privagecko.browser.session.ScreenMode
 import id.privagecko.browser.session.SessionInterruptionKind
@@ -86,6 +87,7 @@ class BrowserViewModel(
     private val progressDelegate = object : GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
             if (session !== currentSession) return
+            reinforceSessionPriority(session)
             if (url.isNotBlank() && !isAboutBlank(url)) {
                 bridge.resetStats()
             }
@@ -99,6 +101,7 @@ class BrowserViewModel(
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
             if (session !== currentSession) return
+            reinforceSessionPriority(session)
             controller.onPageStop(success)
         }
 
@@ -129,6 +132,7 @@ class BrowserViewModel(
             hasUserGesture: Boolean
         ) {
             if (session !== currentSession) return
+            reinforceSessionPriority(session)
             if (!url.isNullOrBlank()) {
                 controller.onLocationChange(url)
             }
@@ -281,6 +285,45 @@ class BrowserViewModel(
         }
     }
 
+    private val anchorContentDelegate = object : GeckoSession.ContentDelegate {
+        override fun onCrash(session: GeckoSession) {
+            mainHandler.post { anchorCoordinator.onAnchorInterrupted(session) }
+        }
+
+        override fun onKill(session: GeckoSession) {
+            mainHandler.post { anchorCoordinator.onAnchorInterrupted(session) }
+        }
+    }
+
+    private val anchorCoordinator: PrivateContextAnchorCoordinator<GeckoSession> =
+        PrivateContextAnchorCoordinator(
+            createAndOpenAnchor = {
+                val settings = GeckoSessionSettings.Builder()
+                    .usePrivateMode(true)
+                    .useTrackingProtection(true)
+                    .allowJavascript(false)
+                    .suspendMediaWhenInactive(true)
+                    .build()
+                GeckoSession(settings).apply {
+                    contentDelegate = anchorContentDelegate
+                    open(GeckoRuntimeProvider.getOrCreate(appContext))
+                    setActive(false)
+                }
+            },
+            isAnchorOpen = { it.isOpen },
+            reinforceAnchorPriority = { session ->
+                if (session.isOpen) {
+                    session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                }
+            },
+            closeAnchor = { session ->
+                session.contentDelegate = null
+                if (session.isOpen) {
+                    session.close()
+                }
+            }
+        )
+
     init {
         if (controller.state.value.isAdBlockEnabled != bridge.isEnabled()) {
             controller.toggleAdBlock()
@@ -331,6 +374,29 @@ class BrowserViewModel(
         }
     }
 
+    fun closeAllSessions() {
+        closeCurrentSession()
+        anchorCoordinator.release()
+    }
+
+    fun onHostForegrounded() {
+        if (controller.state.value.screenMode == ScreenMode.BROWSING) {
+            reinforceSessionPriority(currentSession)
+            anchorCoordinator.syncForScreenMode(ScreenMode.BROWSING)
+        }
+    }
+
+    fun onHostBackgrounding() {
+        if (controller.state.value.screenMode == ScreenMode.BROWSING) {
+            val session = currentSession
+            if (session != null && session.isOpen) {
+                session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                session.flushSessionState()
+            }
+            anchorCoordinator.reinforceIfOpen()
+        }
+    }
+
     fun isCurrentActiveSession(session: GeckoSession): Boolean {
         return session === currentSession && session.isOpen
     }
@@ -347,6 +413,8 @@ class BrowserViewModel(
             // attaches the replacement instead of keeping a closed session.
             _uiEvents.trySend(BrowserUiEvent.AttachSession(session))
         }
+        anchorCoordinator.syncForScreenMode(ScreenMode.BROWSING)
+        reinforceSessionPriority(session)
         bridge.resetStats()
         session.loadUri(resolvedUrl)
     }
@@ -369,11 +437,11 @@ class BrowserViewModel(
         pendingRecovery = null
         lastSessionState = null
         recoveryPolicy.reset()
-        val fresh = replaceWithFreshPrivateSession()
+        closeAllSessions()
         GeckoRuntimeProvider.clearAllEphemeralData(appContext)
         bridge.resetStats()
         controller.onResetSession()
-        return fresh
+        return createAndOpenPrivateSession()
     }
 
     fun returnToHome(): GeckoSession {
@@ -381,7 +449,8 @@ class BrowserViewModel(
         lastSessionState = null
         recoveryPolicy.reset()
         bridge.resetStats()
-        return replaceWithFreshPrivateSession()
+        closeAllSessions()
+        return createAndOpenPrivateSession()
     }
 
     fun launchOnlineFilterUpdate() {
@@ -420,7 +489,8 @@ class BrowserViewModel(
         pendingRecovery = null
         if (!pending.wasBrowsing) {
             lastSessionState = null
-            val fresh = replaceWithFreshPrivateSession()
+            closeAllSessions()
+            val fresh = createAndOpenPrivateSession()
             onAttachSession(fresh)
             return null
         }
@@ -433,6 +503,7 @@ class BrowserViewModel(
         return when (decision) {
             is RecoveryDecision.RestoreOrReload -> {
                 val fresh = replaceWithFreshPrivateSession()
+                anchorCoordinator.syncForScreenMode(ScreenMode.BROWSING)
                 bridge.resetStats()
                 controller.onSessionRecovering()
                 onAttachSession(fresh)
@@ -442,6 +513,7 @@ class BrowserViewModel(
                 } else {
                     fresh.loadUri(pending.url)
                 }
+                reinforceSessionPriority(fresh)
                 if (pending.kind == SessionInterruptionKind.KILLED) {
                     RecoveryToastKind.KILLED_RESTORED
                 } else {
@@ -450,7 +522,8 @@ class BrowserViewModel(
             }
             RecoveryDecision.FallbackToHome -> {
                 lastSessionState = null
-                val fresh = replaceWithFreshPrivateSession()
+                closeAllSessions()
+                val fresh = createAndOpenPrivateSession()
                 bridge.resetStats()
                 controller.onResetSession()
                 controller.consumeToast()
@@ -461,6 +534,12 @@ class BrowserViewModel(
                     RecoveryToastKind.CRASHED_HOME
                 }
             }
+        }
+    }
+
+    private fun reinforceSessionPriority(session: GeckoSession?) {
+        if (session != null && session === currentSession && session.isOpen) {
+            session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
         }
     }
 
@@ -500,6 +579,8 @@ class BrowserViewModel(
             val savedState = lastSessionState
             // Do not respawn a :tab child process while the app may be backgrounded; defer until
             // the foreground Activity collects RecoverInterruptedSession or recreates.
+            // Intentionally keep the private-context anchor alive until foreground recovery so
+            // Gecko does not drop private context count to 0 and wipe in-RAM cookies.
             closeCurrentSession()
             pendingRecovery = PendingRecovery(
                 kind = kind,
@@ -518,7 +599,7 @@ class BrowserViewModel(
         sessionDetachHandler = null
         bridge.setStatsListener(null)
         mainHandler.removeCallbacksAndMessages(null)
-        closeCurrentSession()
+        closeAllSessions()
         _uiEvents.close()
         super.onCleared()
     }

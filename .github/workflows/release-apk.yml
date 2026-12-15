@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.2.2)"
+        description: "Release tag name (e.g. v0.2.3)"
         required: true
-        default: "v0.2.2"
+        default: "v0.2.3"
 
 permissions:
   contents: write
@@ -134,7 +134,7 @@ jobs:
             TAG_NAME="${GITHUB_REF_NAME}"
           else
             TAG_NAME="${{ inputs.tag }}"
-            TAG_NAME="${TAG_NAME:-v0.2.2}"
+            TAG_NAME="${TAG_NAME:-v0.2.3}"
           fi
 
           APK_NAME="PrivaGecko-${TAG_NAME}-arm64-v8a.apk"
@@ -166,8 +166,8 @@ jobs:
           Browser Android ringan, single-tab, permanen incognito (*ephemeral*) berbasis **Mozilla GeckoView** (\`arm64-v8a\`) dengan **Hybrid AdBlock** bawaan (**AdGuard DNS Filter + ABPindo**).
 
           ### Perubahan di ${RELEASE_TAG}
-          - **Penanganan Tautan \`intent://\` Aman & Fallback Browser**: Menangani tautan \`intent://\` tanpa \`browser_fallback_url\` (seperti verifikasi nomor Google \`devicephoneverification\` menuju \`com.google.android.gms\`) lewat dialog konfirmasi eksplisit: pilih **Buka di Aplikasi** (dengan *hardening* \`CATEGORY_BROWSABLE\`, menghapus \`component\`/\`selector\`/izin URI) atau **Buka di Browser** (memuat versi \`https://\` tetap di dalam sesi privat), serta fallback otomatis ke browser jika aplikasi tujuan tidak tersedia sehingga alur daftar/login tidak macet.
-          - **Blokir Intent Berbahaya**: Tetap memblokir \`intent://\` dengan skema berbahaya (\`javascript:\`, \`file:\`, \`content:\`, \`android-app:\`, dll.), \`action\` selain \`VIEW\`, atau \`browser_fallback_url\` tidak aman.
+          - **Pertahankan Prioritas Tab Lintas-Origin (\`PRIORITY_HIGH\`)**: Menerapkan ulang \`setPriorityHint(PRIORITY_HIGH)\` di setiap perpindahan halaman/origin dan sebelum berpindah ke aplikasi eksternal (seperti verifikasi GMS / WhatsApp), disertai \`flushSessionState()\` lebih awal, agar proses \`:tab\` tidak diturunkan ke prioritas latar belakang dan dihentikan sistem.
+          - **Cookie Sesi Privat Tidak Ikut Terhapus Saat Tab Dihentikan Sistem**: Menjaga *anchor* konteks privat kosong (\`about:blank\`, tanpa JS/surface) selama berada di mode browsing agar saat \`:tab\` terpaksa dihentikan OS (\`onKill\`), Gecko tidak langsung memicu \`last-pb-context-exited\` dan menghapus cookie alur daftar/login; seluruh sesi & anchor tetap ditutup penuh saat Reset, kembali ke beranda, keluar aplikasi, atau swipe dari Recents.
 
           ### Fitur Utama
           - **Permanen Private / Ephemeral**: Setiap sesi menggunakan \`usePrivateMode(true)\`, \`AntiTracking.STRICT\`, isolasi cookie lintas-situs (\`ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS\`), \`SafeBrowsing.DEFAULT\`, \`FLAG_SECURE\`, \`flagNoPersonalizedLearning\`, serta pembersihan \`ClearFlags.ALL\` saat cold-start, tombol Reset, dan saat aplikasi ditutup/swipe dari Recents.
